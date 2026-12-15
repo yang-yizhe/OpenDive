@@ -182,8 +182,6 @@ Release/signing options such as `OPENDIVE_SIGN_IDENTITY`, `NOTARYTOOL_PROFILE`, 
 - [Privacy](PRIVACY.md) · [隐私说明（中文）](PRIVACY.zh-CN.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 - [Changelog](CHANGELOG.md) · [v0.1.0 release notes](docs/releases/v0.1.0.md)
-- [Demo and media production guide](docs/RECORDING.md)
-- [Promotion and launch kit](docs/PROMOTION.md)
 - [Third-party licenses](THIRD_PARTY_LICENSES.md)
 
 ## Known limitations (v0.1.0)

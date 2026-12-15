@@ -182,8 +182,6 @@ xcodegen generate
 - [隐私说明（中文）](PRIVACY.zh-CN.md) · [Privacy](PRIVACY.md)
 - [参与贡献](CONTRIBUTING.md) · [安全披露](SECURITY.md)
 - [更新日志](CHANGELOG.md) · [v0.1.0 发布说明](docs/releases/v0.1.0.md)
-- [录屏与素材制作指南](docs/RECORDING.md)
-- [宣传与发布素材规划](docs/PROMOTION.md)
 - [第三方许可](THIRD_PARTY_LICENSES.md)
 
 ## 已知限制（v0.1.0）
