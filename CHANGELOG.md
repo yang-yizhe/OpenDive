@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to OpenDive are documented here. Dates use the project's local release date.
+
+## [0.1.0] — 2026-12-16
+
+Initial public open-source release.
+
+### Added
+
+- Native Swift 6 macOS app with an on-device voice cascade: FluidAudio LocalVQE, Silero VAD, SenseVoice ASR and Kokoro/Pocket TTS.
+- Smart Turn v3.2 CoreML semantic endpointing (16.8 MB, CPU inference, automatic download, fixed-silence fallback).
+- DeepSeek-compatible cloud CUA with streaming NDJSON actions.
+- Local fast path for app launch/switch, URLs, scrolling, previous/next page, volume/mute and stop words.
+- Four desktop-automation guardrails: action idempotency lock, 200 ms post-action settle window, stale-action invalidation on window/popup changes, and single-step auto-finish; step/time/no-progress limits remain as safety budgets.
+- Layer 3 reasoning escalation for complex multi-step tasks and repeated no-progress/failure; fast mode resumes afterwards.
+- Non-activating notch/island and centered answer captions; user transcript and final assistant answer are visible without stealing focus.
+- Double-Esc emergency stop, physical mouse takeover, local safety confirmation rules and privacy blocking.
+- BYOK providers: DeepSeek Official, OpenRouter, custom OpenAI-compatible endpoints; optional Gemini Live provider.
+- Runtime diagnostics JSONL (`~/Library/Logs/OpenDive/runtime-YYYY-MM-DD.jsonl`).
+- 90-check self-test runner and XcodeGen project specification.
+
+### Changed
+
+- Removed the legacy local sidecar voice approach; the app is a single pure-Swift process.
+- Voice endpoints now use semantic Smart Turn decisions instead of a fixed long silence timeout.
+- Added adaptive wake/sleep behavior: after five minutes without voice and no active task, the microphone is released and the island folds; models remain warm for fast resume.
+
+### Known limitations in 0.1.0
+
+- Apple Silicon only; ad-hoc signed, not notarized.
+- The UI is Chinese-first; README and guides are bilingual.
+- Screen Recording can require a quit/reopen after granting permission; stale TCC entries from an older build can make the switch misleading.
+- The default wake shortcut (`option+cmd+space`) can collide with Finder search; set a custom chord in Settings.
+- Some custom-drawn apps and websites may not expose reliable accessibility controls.

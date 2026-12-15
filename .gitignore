@@ -1,0 +1,42 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# SwiftPM / Xcode
+.build/
+.cache/
+.swiftpm/
+DerivedData/
+build/
+dist/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Local credentials / configuration
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.mobileprovision
+*.cer
+secrets.json
+
+# Local logs and diagnostics
+*.log
+*.jsonl
+Logs/
+
+# Editor
+.idea/
+.vscode/
+*.swp
