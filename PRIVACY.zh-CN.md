@@ -7,7 +7,7 @@ OpenDive 是本地优先、自带 Key（BYOK）的 macOS 应用。本文说明�
 - **麦克风音频** 由 FluidAudio/CoreML 在端侧处理（LocalVQE、Silero VAD、Smart Turn、SenseVoice）。原始音频不会发送给 OpenDive 项目或模型服务商。
 - **API Key** 存放在 macOS Keychain（`service = com.opendive.app`），不写入 `UserDefaults`、源码、日志或发布产物。
 - **运行诊断** 写入本地 `~/Library/Logs/OpenDive/runtime-YYYY-MM-DD.jsonl`，可能包含指令与动作摘要，不会自动上传。
-- **应用设置与下载的模型** 位于 `~/Library/Application Support/` 与 FluidAudio 模型缓存。Smart Turn 模型位于 `~/Library/Application Support/OpenDive/Models/SmartTurn-v3.2/`。
+- **应用偏好设置** 保存在 `com.opendive.app` 的 `UserDefaults` 中。下载的模型位于 `~/Library/Application Support/` 与 FluidAudio 模型缓存；Smart Turn 模型位于 `~/Library/Application Support/OpenDive/Models/SmartTurn-v3.2/`。
 - OpenDive **没有账户系统、分析、遥测或崩溃上报服务** 向项目发送数据。
 
 ## 会发送给模型服务商的数据
@@ -36,7 +36,8 @@ Gemini Live 是可选 Provider。启用时，其音频/文本/会话数据由 Go
 退出应用后删除：
 
 - `/Applications/OpenDive.app`
-- `~/Library/Application Support/OpenDive/`（Smart Turn 缓存与应用设置）
+- `~/Library/Application Support/OpenDive/`（Smart Turn 缓存）
+- 应用偏好：`defaults delete com.opendive.app`（或删除应用的 defaults plist）
 - `~/Library/Logs/OpenDive/`（本地诊断）
 - Keychain 中 service 为 `com.opendive.app` 的条目
 - 可选：`~/Library/Application Support/FluidAudio/` 与 `~/.cache/fluidaudio/` 下的 FluidAudio 模型缓存（仅在没有其他应用使用时删除）

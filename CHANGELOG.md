@@ -19,6 +19,7 @@ Initial public open-source release.
 - BYOK providers: DeepSeek Official, OpenRouter, custom OpenAI-compatible endpoints; optional Gemini Live provider.
 - Runtime diagnostics JSONL (`~/Library/Logs/OpenDive/runtime-YYYY-MM-DD.jsonl`).
 - 90-check self-test runner and XcodeGen project specification.
+- Bilingual project website with four demo videos, plus an expanded bilingual user guide with 9 app screenshots.
 
 ### Changed
 

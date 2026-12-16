@@ -33,9 +33,22 @@
   </a>
 </p>
 
+<p align="center">
+  <a href="https://yang-yizhe.github.io/OpenDive/"><strong>Website & four demo videos →</strong></a>
+</p>
+
 OpenDive is a **100% native Swift 6 macOS desktop operator**. It combines an on-device voice cascade, semantic end-of-turn detection, accessibility-tree perception, a local fast path, and high-frequency cloud computer-use reasoning. No Python, Node.js, Electron, local WebSocket service, or bundled runtime is required.
 
 > **Current release: v0.1.0 (initial public release).** The app is available as an Apple Silicon DMG on the [Releases](https://github.com/yang-yizhe/OpenDive/releases/latest) page. It is ad-hoc signed and not notarized; see [Install](#install) below.
+
+## Demos
+
+Four short real-screen clips live on the [OpenDive website](https://yang-yizhe.github.io/OpenDive/):
+
+- **2048, end to end** — open Edge, search 2048, open the result and play.
+- **Mailbox by voice** — sign in, open inbox, read a message, ask for a summary and write a new mail.
+- **Delete with an explicit yes** — select a demo file, ask OpenDive to delete it, then confirm in its safety prompt.
+- **Weather across cities** — open Weather, check Shenzhen, search San Francisco and open its forecast.
 
 ## Why OpenDive
 
@@ -178,6 +191,7 @@ Release/signing options such as `OPENDIVE_SIGN_IDENTITY`, `NOTARYTOOL_PROFILE`, 
 
 ## Documentation
 
+- [Website & demo videos](https://yang-yizhe.github.io/OpenDive/)
 - [User guide](docs/USER_GUIDE.md) · [用户手册（中文）](docs/USER_GUIDE.zh-CN.md)
 - [Privacy](PRIVACY.md) · [隐私说明（中文）](PRIVACY.zh-CN.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

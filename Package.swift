@@ -48,9 +48,6 @@ let package = Package(
                 "THIRD_PARTY_LICENSES.md",
                 "build",
                 "dist",
-                "opendive方案设计.md",
-                "opendive规划执行.md",
-                "opendive更新.md",
             ],
             sources: ["App", "Core", "Modules"],
             resources: [

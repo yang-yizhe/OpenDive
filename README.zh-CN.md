@@ -33,9 +33,22 @@
   </a>
 </p>
 
+<p align="center">
+  <a href="https://yang-yizhe.github.io/OpenDive/"><strong>官网与四段演示视频 →</strong></a>
+</p>
+
 OpenDive 是一款 **100% 原生 Swift 6 macOS 桌面操控应用**。它把端侧语音级联、语义判停、辅助功能树感知、本地极速通道和高频云端 Computer Use 串成一条链路：不需要 Python、Node.js、Electron、本地 WebSocket 服务或任何随附运行时。
 
 > **当前版本：v0.1.0（首次公开发布）。** Apple Silicon 安装包见 [Releases](https://github.com/yang-yizhe/OpenDive/releases/latest)。当前为 ad-hoc 签名、未经过 Apple 公证；安装注意事项见下方 [安装](#安装)。
+
+## 演示
+
+四段真实屏幕短片已放在 [OpenDive 官网](https://yang-yizhe.github.io/OpenDive/)：
+
+- **从浏览器到 2048** —— 打开 Edge，搜索 2048，打开结果并操作游戏。
+- **用语音处理邮箱** —— 登录演示邮箱、打开收件箱和邮件、总结页面、写新邮件。
+- **删文件先确认** —— 选中演示文件，让 OpenDive 删除，在安全确认出现后再确认。
+- **天气，换个城市** —— 打开天气，查看深圳南山，搜索旧金山并打开天气。
 
 ## 为什么是 OpenDive
 
@@ -178,6 +191,7 @@ xcodegen generate
 
 ## 文档
 
+- [官网与演示视频](https://yang-yizhe.github.io/OpenDive/)
 - [用户手册（中文）](docs/USER_GUIDE.zh-CN.md) · [User guide (English)](docs/USER_GUIDE.md)
 - [隐私说明（中文）](PRIVACY.zh-CN.md) · [Privacy](PRIVACY.md)
 - [参与贡献](CONTRIBUTING.md) · [安全披露](SECURITY.md)

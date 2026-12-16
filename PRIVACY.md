@@ -7,7 +7,7 @@ OpenDive is a local-first, bring-your-own-key macOS app. This page explains what
 - **Microphone audio** is processed on-device by FluidAudio/CoreML (LocalVQE, Silero VAD, Smart Turn, SenseVoice). Raw audio is not sent to the OpenDive project or to the model provider.
 - **API keys** are stored in the macOS Keychain (`service = com.opendive.app`). They are not stored in `UserDefaults`, source code, logs, or release artifacts.
 - **Runtime diagnostics** are written locally to `~/Library/Logs/OpenDive/runtime-YYYY-MM-DD.jsonl`. They can include commands and action summaries and are not uploaded automatically.
-- **App settings and downloaded models** live under `~/Library/Application Support/` and the FluidAudio model cache. The Smart Turn model is stored at `~/Library/Application Support/OpenDive/Models/SmartTurn-v3.2/`.
+- **App preferences** are stored in `UserDefaults` for `com.opendive.app`. Downloaded models live under `~/Library/Application Support/` and the FluidAudio model cache; the Smart Turn model is stored at `~/Library/Application Support/OpenDive/Models/SmartTurn-v3.2/`.
 - OpenDive has **no account system, analytics, telemetry, or crash-reporting service** that sends data to the project.
 
 ## What is sent to a model provider
@@ -36,7 +36,8 @@ Gemini Live is an optional provider. When selected, its audio/text/session data 
 Quit the app and remove:
 
 - `/Applications/OpenDive.app`
-- `~/Library/Application Support/OpenDive/` (Smart Turn cache and app settings)
+- `~/Library/Application Support/OpenDive/` (Smart Turn cache)
+- App preferences: `defaults delete com.opendive.app` (or remove the app's defaults plist)
 - `~/Library/Logs/OpenDive/` (local diagnostics)
 - Keychain entries under service `com.opendive.app`
 - Optional: FluidAudio model caches under `~/Library/Application Support/FluidAudio/` and `~/.cache/fluidaudio/`, if no other app uses them.

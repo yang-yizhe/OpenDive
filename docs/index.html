@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenDive — Talk to your Mac. Watch it work.</title>
+  <meta name="description" content="OpenDive is a native macOS voice agent. It listens on-device, understands when you've finished speaking, and operates your desktop with AI." data-i18n-content="meta.description">
+  <meta name="theme-color" content="#04070d">
+  <meta name="color-scheme" content="dark">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="OpenDive">
+  <meta property="og:title" content="OpenDive — Talk to your Mac. Watch it work." data-i18n-content="meta.ogTitle">
+  <meta property="og:description" content="OpenDive is a native macOS voice agent. It listens on-device, understands when you've finished speaking, and operates your desktop with AI." data-i18n-content="meta.ogDescription">
+  <meta property="og:url" content="https://yang-yizhe.github.io/OpenDive/">
+  <meta property="og:image" content="https://yang-yizhe.github.io/OpenDive/assets/videos/take1-2048-poster.jpg">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="stylesheet" href="site.css">
+  <script>
+    (function () {
+      var root = document.documentElement;
+      root.classList.remove('no-js');
+      root.classList.add('js');
+      var stored = null;
+      try { stored = window.localStorage.getItem('opendive-lang'); } catch (e) {}
+      var navLang = '';
+      try {
+        navLang = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+      } catch (e) {}
+      var lang = (stored === 'zh' || stored === 'en') ? stored : (/^zh\b/i.test(navLang) ? 'zh' : 'en');
+      root.dataset.lang = lang;
+      root.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    })();
+  </script>
+  <script src="site.js" defer></script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "OpenDive",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14 or later, Apple Silicon",
+      "description": "A native macOS voice agent that listens on-device, understands when you've finished speaking, and operates your desktop with AI.",
+      "codeRepository": "https://github.com/yang-yizhe/OpenDive",
+      "downloadUrl": "https://github.com/yang-yizhe/OpenDive/releases/latest",
+      "license": "https://opensource.org/licenses/MIT",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    }
+  </script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main" data-i18n="nav.skip">Skip to content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="OpenDive home" data-i18n-aria="nav.brandAria">
+        <img class="brand-icon" src="assets/icon.png" width="32" height="32" alt="">
+        <span class="brand-name">OpenDive</span>
+        <span class="brand-version">v0.1.0</span>
+      </a>
+      <nav class="nav" aria-label="Primary" data-i18n-aria="nav.primaryAria">
+        <a href="#demos" data-i18n="nav.demos">Demos</a>
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#start" data-i18n="nav.start">Get started</a>
+        <a href="https://github.com/yang-yizhe/OpenDive/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer" data-i18n="nav.docs" data-i18n-href="href.guide">Docs</a>
+      </nav>
+      <div class="header-actions">
+        <a class="icon-link" href="https://github.com/yang-yizhe/OpenDive" target="_blank" rel="noopener noreferrer" aria-label="OpenDive on GitHub" data-i18n-aria="nav.githubAria">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        </a>
+        <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="nav.langAria">
+          <button type="button" class="lang-btn" data-lang="en" lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang="zh" lang="zh-CN" aria-pressed="false">中文</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-bg" aria-hidden="true">
+        <div class="hero-grid"></div>
+        <div class="hero-glow hero-glow--a"></div>
+        <div class="hero-glow hero-glow--b"></div>
+      </div>
+
+      <div class="danmaku" aria-hidden="true">
+        <div class="danmaku-track danmaku-track--1">
+          <div class="danmaku-group">
+            <span class="dchip" data-i18n="chip.browser">Open the browser</span>
+            <span class="dchip" data-i18n="chip.summarize">Summarize this page</span>
+            <span class="dchip" data-i18n="chip.delete">Delete this file</span>
+            <span class="dchip" data-i18n="chip.play">Play 2048</span>
+          </div>
+          <div class="danmaku-group">
+            <span class="dchip" data-i18n="chip.browser">Open the browser</span>
+            <span class="dchip" data-i18n="chip.summarize">Summarize this page</span>
+            <span class="dchip" data-i18n="chip.delete">Delete this file</span>
+            <span class="dchip" data-i18n="chip.play">Play 2048</span>
+          </div>
+        </div>
+        <div class="danmaku-track danmaku-track--2">
+          <div class="danmaku-group">
+            <span class="dchip" data-i18n="chip.weather">Check San Francisco weather</span>
+            <span class="dchip" data-i18n="chip.volume">Turn the volume up</span>
+            <span class="dchip" data-i18n="chip.write">Draft a meeting notice</span>
+            <span class="dchip" data-i18n="chip.stop">Stop</span>
+            <span class="dchip" data-i18n="chip.browser">Open the browser</span>
+            <span class="dchip" data-i18n="chip.play">Play 2048</span>
+          </div>
+          <div class="danmaku-group">
+            <span class="dchip" data-i18n="chip.weather">Check San Francisco weather</span>
+            <span class="dchip" data-i18n="chip.volume">Turn the volume up</span>
+            <span class="dchip" data-i18n="chip.write">Draft a meeting notice</span>
+            <span class="dchip" data-i18n="chip.stop">Stop</span>
+            <span class="dchip" data-i18n="chip.browser">Open the browser</span>
+            <span class="dchip" data-i18n="chip.play">Play 2048</span>
+          </div>
+        </div>
+        <div class="danmaku-track danmaku-track--3">
+          <div class="danmaku-group">
+            <span class="dchip" data-i18n="chip.delete">Delete this file</span>
+            <span class="dchip" data-i18n="chip.write">Draft a meeting notice</span>
+            <span class="dchip" data-i18n="chip.summarize">Summarize this page</span>
+            <span class="dchip" data-i18n="chip.weather">Check San Francisco weather</span>
+            <span class="dchip" data-i18n="chip.stop">Stop</span>
+            <span class="dchip" data-i18n="chip.volume">Turn the volume up</span>
+          </div>
+          <div class="danmaku-group">
+            <span class="dchip" data-i18n="chip.delete">Delete this file</span>
+            <span class="dchip" data-i18n="chip.write">Draft a meeting notice</span>
+            <span class="dchip" data-i18n="chip.summarize">Summarize this page</span>
+            <span class="dchip" data-i18n="chip.weather">Check San Francisco weather</span>
+            <span class="dchip" data-i18n="chip.stop">Stop</span>
+            <span class="dchip" data-i18n="chip.volume">Turn the volume up</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="container hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span><span data-i18n="hero.eyebrow">Open source · Native Swift 6 · MIT</span></p>
+          <h1 id="hero-title">
+            <span class="hero-line" data-i18n="hero.title1">Talk to your Mac.</span>
+            <span class="hero-line grad" data-i18n="hero.title2">Watch it work.</span>
+          </h1>
+          <p class="lede" data-i18n="hero.lede">OpenDive listens on-device, knows when you've finished speaking, and operates your desktop with AI.</p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="https://github.com/yang-yizhe/OpenDive/releases/latest" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span data-i18n="hero.ctaDownload">Download for macOS</span>
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/yang-yizhe/OpenDive" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+              <span data-i18n="hero.ctaGithub">View on GitHub</span>
+            </a>
+          </div>
+          <p class="hero-meta" data-i18n="hero.meta">v0.1.0 · Apple Silicon · macOS 14+ · MIT</p>
+        </div>
+
+        <div class="hero-art">
+          <figure class="voice-console" role="img" aria-label="Illustration: you say Open Edge and OpenDive opens Microsoft Edge via the local fast path." data-i18n-aria="hero.consoleAria">
+            <div class="island" aria-hidden="true">
+              <span class="island-rec"></span>
+              <svg class="island-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+              <span class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="island-text" data-i18n="hero.island">Listening</span>
+            </div>
+            <div class="console-panel" aria-hidden="true">
+              <div class="console-row console-row--user">
+                <span class="console-tag" data-i18n="hero.userTag">You</span>
+                <span class="console-said" data-i18n="hero.said">“Open Edge”</span>
+              </div>
+              <div class="console-route"></div>
+              <div class="console-row console-row--result">
+                <span class="console-check">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.2 4L19 7"/></svg>
+                </span>
+                <div>
+                  <strong data-i18n="hero.result">Microsoft Edge is open</strong>
+                  <span class="console-sub"><span class="pulse-dot"></span><span data-i18n="hero.resultMeta">Local fast path</span></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="console-caption"><span class="sparkle" aria-hidden="true">✦</span><span data-i18n="hero.caption">OpenDive is working on your desktop</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section demos" id="demos" aria-labelledby="demos-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker" data-i18n="demos.kicker">In action</p>
+          <h2 id="demos-title" data-i18n="demos.title">Watch it take the wheel.</h2>
+          <p class="section-lede" data-i18n="demos.lede">Recorded on a real macOS desktop. Press play and watch the work get done.</p>
+        </header>
+
+        <div class="demo-grid">
+          <article class="demo-card demo-card--featured" data-spotlight>
+            <div class="video-frame" data-video-frame>
+              <video class="demo-video" controls playsinline preload="metadata" width="1440" height="932" poster="assets/videos/take1-2048-poster.jpg" aria-label="Demo video: open Edge from the desktop, search for 2048 and start playing" data-i18n-aria="demo1.aria" aria-describedby="demo1-desc">
+                <source src="assets/videos/take1-2048.mp4" type="video/mp4">
+                <p><a href="assets/videos/take1-2048.mp4" data-i18n="demo.download">Download the MP4</a></p>
+              </video>
+              <button class="play-hint" type="button" aria-label="Play video" data-i18n-aria="demo.play">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 5.2v13.6L19.4 12 8 5.2Z"/></svg>
+              </button>
+              <span class="video-duration" aria-hidden="true">0:56</span>
+            </div>
+            <div class="demo-copy">
+              <p class="demo-kicker"><span class="demo-num">01</span><span data-i18n="demo1.kicker">Browser · Computer use</span></p>
+              <h3 data-i18n="demo1.title">From desktop to 2048</h3>
+              <p class="demo-desc" id="demo1-desc" data-i18n="demo1.desc">Open Edge, search for 2048, open the result and start playing — all by voice.</p>
+              <ul class="tags">
+                <li data-i18n="demo1.tag1">Local fast path</li>
+                <li data-i18n="demo1.tag2">Browser control</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="demo-card" data-spotlight>
+            <div class="video-frame" data-video-frame>
+              <video class="demo-video" controls playsinline preload="metadata" width="1440" height="932" poster="assets/videos/take2-mail-poster.jpg" aria-label="Demo video: log in to the demo mailbox, summarize an email and fill in the compose window" data-i18n-aria="demo2.aria" aria-describedby="demo2-desc">
+                <source src="assets/videos/take2-mail.mp4" type="video/mp4">
+                <p><a href="assets/videos/take2-mail.mp4" data-i18n="demo.download">Download the MP4</a></p>
+              </video>
+              <button class="play-hint" type="button" aria-label="Play video" data-i18n-aria="demo.play">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 5.2v13.6L19.4 12 8 5.2Z"/></svg>
+              </button>
+              <span class="video-duration" aria-hidden="true">0:51</span>
+            </div>
+            <div class="demo-copy">
+              <p class="demo-kicker"><span class="demo-num">02</span><span data-i18n="demo2.kicker">Mail · Computer use</span></p>
+              <h3 data-i18n="demo2.title">Inbox to compose</h3>
+              <p class="demo-desc" id="demo2-desc" data-i18n="demo2.desc">Log in to the demo mailbox, open the first email and summarize it, then fill in a new message in the compose window.</p>
+              <ul class="tags">
+                <li data-i18n="demo2.tag1">Computer use</li>
+                <li data-i18n="demo2.tag2">Summarize</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="demo-card" data-spotlight>
+            <div class="video-frame" data-video-frame>
+              <video class="demo-video" controls playsinline preload="metadata" width="1440" height="932" poster="assets/videos/take3-delete-confirm-poster.jpg" aria-label="Demo video: a confirmation prompt appears before a demo file is moved to the Trash" data-i18n-aria="demo3.aria" aria-describedby="demo3-desc">
+                <source src="assets/videos/take3-delete-confirm.mp4" type="video/mp4">
+                <p><a href="assets/videos/take3-delete-confirm.mp4" data-i18n="demo.download">Download the MP4</a></p>
+              </video>
+              <button class="play-hint" type="button" aria-label="Play video" data-i18n-aria="demo.play">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 5.2v13.6L19.4 12 8 5.2Z"/></svg>
+              </button>
+              <span class="video-duration" aria-hidden="true">0:17</span>
+            </div>
+            <div class="demo-copy">
+              <p class="demo-kicker"><span class="demo-num">03</span><span data-i18n="demo3.kicker">Finder · Safety</span></p>
+              <h3 data-i18n="demo3.title">Delete asks first</h3>
+              <p class="demo-desc" id="demo3-desc" data-i18n="demo3.desc">Ask OpenDive to delete a demo file. It pauses for your confirmation, then moves the file to the Trash.</p>
+              <ul class="tags">
+                <li data-i18n="demo3.tag1">Confirmation</li>
+                <li data-i18n="demo3.tag2">Finder</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="demo-card" data-spotlight>
+            <div class="video-frame" data-video-frame>
+              <video class="demo-video" controls playsinline preload="metadata" width="1440" height="932" poster="assets/videos/take4-weather-poster.jpg" aria-label="Demo video: check Shenzhen weather, then search for and open the San Francisco forecast" data-i18n-aria="demo4.aria" aria-describedby="demo4-desc">
+                <source src="assets/videos/take4-weather.mp4" type="video/mp4">
+                <p><a href="assets/videos/take4-weather.mp4" data-i18n="demo.download">Download the MP4</a></p>
+              </video>
+              <button class="play-hint" type="button" aria-label="Play video" data-i18n-aria="demo.play">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 5.2v13.6L19.4 12 8 5.2Z"/></svg>
+              </button>
+              <span class="video-duration" aria-hidden="true">0:43</span>
+            </div>
+            <div class="demo-copy">
+              <p class="demo-kicker"><span class="demo-num">04</span><span data-i18n="demo4.kicker">Weather · Search</span></p>
+              <h3 data-i18n="demo4.title">Shenzhen to San Francisco</h3>
+              <p class="demo-desc" id="demo4-desc" data-i18n="demo4.desc">Check the weather in Shenzhen, then search for San Francisco and open its forecast.</p>
+              <ul class="tags">
+                <li data-i18n="demo4.tag1">Computer use</li>
+                <li data-i18n="demo4.tag2">In-app search</li>
+              </ul>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section features" id="features" aria-labelledby="features-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker" data-i18n="features.kicker">Under the hood</p>
+          <h2 id="features-title" data-i18n="features.title">Native to the core.</h2>
+          <p class="section-lede" data-i18n="features.lede">A local voice pipeline, a fast path for the small stuff, and a computer-use model for the rest.</p>
+        </header>
+
+        <div class="bento">
+          <article class="feature feature--voice" data-spotlight>
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+            </span>
+            <p class="feature-kicker" data-i18n="feat.voice.kicker">Voice</p>
+            <h3 data-i18n="feat.voice.title">Hear it locally</h3>
+            <p class="feature-desc" data-i18n="feat.voice.desc">The full voice cascade runs on-device: LocalVQE, Silero VAD, Smart Turn, SenseVoice ASR and optional Kokoro TTS.</p>
+            <div class="pipeline" aria-hidden="true">
+              <span class="pipeline-label" data-i18n="feat.voice.badge">All on-device</span>
+              <div class="pipeline-flow">
+                <span class="pipe-node">LocalVQE</span>
+                <span class="pipe-unit"><span class="pipe-sep">→</span><span class="pipe-node">Silero VAD</span></span>
+                <span class="pipe-unit"><span class="pipe-sep">→</span><span class="pipe-node">Smart Turn</span></span>
+                <span class="pipe-unit"><span class="pipe-sep">→</span><span class="pipe-node">SenseVoice ASR</span></span>
+                <span class="pipe-unit"><span class="pipe-sep">→</span><span class="pipe-node">Kokoro TTS <em data-i18n="feat.voice.optional">optional</em></span></span>
+              </div>
+            </div>
+          </article>
+
+          <article class="feature feature--turn" data-spotlight>
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h2l2-6 3 12 3-9 2 6 2-3h4"/></svg>
+            </span>
+            <p class="feature-kicker" data-i18n="feat.turn.kicker">Endpointing</p>
+            <h3 data-i18n="feat.turn.title">Knows when you're done</h3>
+            <p class="feature-desc" data-i18n="feat.turn.desc">Smart Turn v3.2 CoreML marks the real end of a spoken turn, so a mid-sentence pause doesn't cut you off.</p>
+            <div class="turn-visual" aria-hidden="true">
+              <span class="turn-quote" data-i18n="feat.turn.quote">“uh… um…”</span>
+              <span class="turn-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="turn-pill"><span class="pulse-dot"></span><span data-i18n="feat.turn.pill">Still listening</span></span>
+            </div>
+          </article>
+
+          <article class="feature feature--fast" data-spotlight>
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></svg>
+            </span>
+            <p class="feature-kicker" data-i18n="feat.fast.kicker">Fast path</p>
+            <h3 data-i18n="feat.fast.title">Small things stay local</h3>
+            <p class="feature-desc" data-i18n="feat.fast.desc">Open or switch apps, open URLs, scroll, turn pages, adjust volume or stop — no cloud round trip.</p>
+            <div class="chip-set" aria-hidden="true">
+              <span class="soft-chip" data-i18n="feat.fast.c1">Open apps</span>
+              <span class="soft-chip" data-i18n="feat.fast.c2">Open URLs</span>
+              <span class="soft-chip" data-i18n="feat.fast.c3">Scroll &amp; page</span>
+              <span class="soft-chip" data-i18n="feat.fast.c4">Volume</span>
+              <span class="soft-chip" data-i18n="feat.fast.c5">Stop</span>
+            </div>
+          </article>
+
+          <article class="feature feature--cua" data-spotlight>
+            <span class="feature-badge" data-i18n="feat.cua.badge">BYOK</span>
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m5 3 14 8-6 1.6L10 19 5 3Z"/><path d="M15.5 15.5 21 21"/></svg>
+            </span>
+            <p class="feature-kicker" data-i18n="feat.cua.kicker">Computer use</p>
+            <h3 data-i18n="feat.cua.title">Sees the screen. Takes the steps.</h3>
+            <p class="feature-desc" data-i18n="feat.cua.desc">Reads the accessibility tree, switches to Set-of-Mark screenshots when needed, and acts through the model provider you choose.</p>
+            <div class="mini-flow" aria-hidden="true">
+              <span class="flow-node" data-i18n="feat.cua.c1">AX tree</span>
+              <span class="pipe-unit"><span class="pipe-sep">→</span><span class="flow-node">Set-of-Mark</span></span>
+              <span class="pipe-unit"><span class="pipe-sep">→</span><span class="flow-node" data-i18n="feat.cua.c3">Click · type · scroll</span></span>
+            </div>
+          </article>
+
+          <article class="feature feature--native" data-spotlight>
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 7-5 5 5 5"/><path d="m16 7 5 5-5 5"/><path d="m14 4-4 16"/></svg>
+            </span>
+            <p class="feature-kicker" data-i18n="feat.native.kicker">Swift 6</p>
+            <h3 data-i18n="feat.native.title">A real Mac app</h3>
+            <p class="feature-desc" data-i18n="feat.native.desc">Written in Swift 6 for Apple Silicon. No Electron, no bundled runtime.</p>
+            <div class="native-mark" aria-hidden="true">
+              <span class="native-swift">Swift&nbsp;6</span>
+              <span class="native-arch">arm64</span>
+            </div>
+          </article>
+
+          <article class="feature feature--visible" data-spotlight>
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>
+            </span>
+            <p class="feature-kicker" data-i18n="feat.visible.kicker">In the open</p>
+            <h3 data-i18n="feat.visible.title">Visible, never in the way</h3>
+            <p class="feature-desc" data-i18n="feat.visible.desc">A notch/island shows state and both sides of the conversation; centered captions appear without stealing focus.</p>
+            <div class="visible-visual" aria-hidden="true">
+              <span class="mini-island">
+                <span class="mini-wave"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                <span data-i18n="feat.visible.island">Listening</span>
+              </span>
+              <span class="mini-caption"><span class="sparkle">✦</span><span data-i18n="feat.visible.caption">Opened Microsoft Edge</span></span>
+            </div>
+          </article>
+
+          <article class="feature feature--safe" data-spotlight>
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.6 2.9 8.1 7 10 4.1-1.9 7-5.4 7-10V6l-7-3Z"/><path d="m9 12 2.2 2.2L15 10"/></svg>
+            </span>
+            <p class="feature-kicker" data-i18n="feat.safe.kicker">Guardrails</p>
+            <h3 data-i18n="feat.safe.title">Destructive actions ask first</h3>
+            <p class="feature-desc" data-i18n="feat.safe.desc">Deletes wait for your confirmation. Double-Esc is a global emergency stop; in Drive mode, moving the mouse hands control back.</p>
+            <div class="safe-visual" aria-hidden="true">
+              <span class="confirm-pill"><span class="warn-dot"></span><span data-i18n="feat.safe.confirm">Delete this file?</span></span>
+              <span class="confirm-btn" data-i18n="feat.safe.confirmBtn">Confirm</span>
+              <span class="safe-stop"><kbd>Esc</kbd><kbd>Esc</kbd><span data-i18n="feat.safe.stop">Emergency stop</span></span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section start" id="start" aria-labelledby="start-title">
+      <div class="container">
+        <header class="section-head">
+          <p class="kicker" data-i18n="start.kicker">Get started</p>
+          <h2 id="start-title" data-i18n="start.title">Four steps to your first command.</h2>
+          <p class="section-lede" data-i18n="start.lede">Download, grant access, load the voice models, and start talking.</p>
+        </header>
+
+        <ol class="steps">
+          <li class="step">
+            <span class="step-num" aria-hidden="true">01</span>
+            <h3 data-i18n="start.s1.title">Download the DMG</h3>
+            <p data-i18n="start.s1.desc">Get the latest Apple Silicon build from GitHub Releases and drag OpenDive into Applications.</p>
+          </li>
+          <li class="step">
+            <span class="step-num" aria-hidden="true">02</span>
+            <h3 data-i18n="start.s2.title">Grant permissions</h3>
+            <p data-i18n="start.s2.desc">Allow Microphone, Accessibility and Screen Recording in the onboarding window.</p>
+          </li>
+          <li class="step">
+            <span class="step-num" aria-hidden="true">03</span>
+            <h3 data-i18n="start.s3.title">Load voice models</h3>
+            <p data-i18n="start.s3.desc">Download the on-device voice stack from the model window; Smart Turn arrives on first use.</p>
+          </li>
+          <li class="step">
+            <span class="step-num" aria-hidden="true">04</span>
+            <h3 data-i18n="start.s4.title">Add a key. Start listening.</h3>
+            <p data-i18n="start.s4.desc">Pick a provider, save your API key to the Keychain, then hit Start Voice Listening.</p>
+          </li>
+        </ol>
+
+        <div class="start-panel">
+          <div class="providers">
+            <p class="providers-label" data-i18n="start.providersLabel">Bring your own model</p>
+            <p class="providers-line">
+              <span class="provider" data-i18n="providers.deepseek">DeepSeek Official</span>
+              <span class="provider"><span class="sep" aria-hidden="true">·</span><span>OpenRouter</span></span>
+              <span class="provider"><span class="sep" aria-hidden="true">·</span><span data-i18n="providers.compat">OpenAI-compatible</span></span>
+              <span class="provider"><span class="sep" aria-hidden="true">·</span><span><span data-i18n="providers.gemini">Gemini Live</span> <em class="optional" data-i18n="providers.optional">optional</em></span></span>
+            </p>
+          </div>
+          <div class="start-actions">
+            <a class="btn btn-primary" href="https://github.com/yang-yizhe/OpenDive/releases/latest" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span data-i18n="hero.ctaDownload">Download for macOS</span>
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/yang-yizhe/OpenDive/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer" data-i18n-href="href.guide">
+              <span data-i18n="start.guide">Read the user guide</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+            </a>
+          </div>
+        </div>
+
+        <p class="start-guides">
+          <span data-i18n="start.guidesLabel">Guides</span>
+          <a href="https://github.com/yang-yizhe/OpenDive/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer" hreflang="en" lang="en">User guide (EN)</a>
+          <span class="sep" aria-hidden="true">·</span>
+          <a href="https://github.com/yang-yizhe/OpenDive/blob/main/docs/USER_GUIDE.zh-CN.md" target="_blank" rel="noopener noreferrer" hreflang="zh-CN" lang="zh-CN">用户手册（中文）</a>
+          <span class="sep" aria-hidden="true">·</span>
+          <a href="https://github.com/yang-yizhe/OpenDive" target="_blank" rel="noopener noreferrer"><span data-i18n="start.source">Source on GitHub</span></a>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="#top" aria-label="OpenDive home" data-i18n-aria="nav.brandAria">
+          <img class="brand-icon" src="assets/icon.png" width="32" height="32" alt="">
+          <span class="brand-name">OpenDive</span>
+        </a>
+        <p data-i18n="footer.tagline">Talk to your Mac. Watch it work.</p>
+      </div>
+      <nav class="footer-col" aria-labelledby="footer-product">
+        <h2 id="footer-product" data-i18n="footer.product">Product</h2>
+        <ul>
+          <li><a href="#demos" data-i18n="nav.demos">Demos</a></li>
+          <li><a href="#features" data-i18n="nav.features">Features</a></li>
+          <li><a href="#start" data-i18n="nav.start">Get started</a></li>
+        </ul>
+      </nav>
+      <nav class="footer-col" aria-labelledby="footer-resources">
+        <h2 id="footer-resources" data-i18n="footer.resources">Resources</h2>
+        <ul>
+          <li><a href="https://github.com/yang-yizhe/OpenDive/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.guide" data-i18n-href="href.guide">User guide</a></li>
+          <li><a href="https://github.com/yang-yizhe/OpenDive/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">Releases</a></li>
+          <li><a href="https://github.com/yang-yizhe/OpenDive" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+        </ul>
+      </nav>
+      <nav class="footer-col" aria-labelledby="footer-license">
+        <h2 id="footer-license" data-i18n="footer.licenseCol">License</h2>
+        <ul>
+          <li><a href="https://github.com/yang-yizhe/OpenDive/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="footer.license">MIT License</a></li>
+          <li><a href="https://github.com/yang-yizhe/OpenDive/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a></li>
+        </ul>
+      </nav>
+    </div>
+    <div class="container footer-bottom">
+      <p data-i18n="footer.copy">© OpenDive. Open source under the MIT License.</p>
+      <p data-i18n="footer.made">Native Swift 6 for Apple Silicon.</p>
+    </div>
+  </footer>
+</body>
+</html>
