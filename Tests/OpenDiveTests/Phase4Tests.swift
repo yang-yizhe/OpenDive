@@ -125,7 +125,7 @@ func runPhase4Tests(reporter: TestReporter) async {
         try TestReporter.expect(userText.contains("Simplified Chinese"))
         try TestReporter.expectEqual(json["stream"] as? Bool, true)
         try TestReporter.expectEqual(json["model"] as? String, "test-model")
-        try TestReporter.expectEqual(json["max_tokens"] as? Int, 1024)
+        try TestReporter.expectEqual(json["max_tokens"] as? Int, 384)
         try TestReporter.expect(json["stream_options"] != nil)
 
         // A different intent/perception must not change the fixed system prefix.
@@ -270,7 +270,7 @@ func runPhase4Tests(reporter: TestReporter) async {
         let deepSeekFast = BrainConfiguration(
             preset: .deepSeekOfficial,
             baseURL: "https://api.deepseek.com/v1",
-            modelID: "deepseek-v4.1-flash-1214",
+            modelID: "deepseek-flash",
             apiKey: "sk-test"
         )
         let fastBody = try JSONSerialization.jsonObject(
@@ -336,7 +336,7 @@ func runPhase4Tests(reporter: TestReporter) async {
                 )
             )
         ) as? [String: Any]
-        try TestReporter.expectEqual(openRouterBody?["reasoning_effort"] as? String, "low")
+        try TestReporter.expectEqual(openRouterBody?["reasoning_effort"] as? String, "none")
     }
 
     await reporter.test("流式 brain：边收边解析 NDJSON、清洗围栏/闲聊、TTFT 与 token 账本") {

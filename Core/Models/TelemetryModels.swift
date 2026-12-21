@@ -62,6 +62,13 @@ public struct TelemetryRecord: Codable, Sendable, Equatable, Identifiable {
     public var t3ms: Double?
     /// T4: first action parsed → executed.
     public var t4ms: Double?
+    /// Fine-grained perception breakdown (latest step).
+    public var axMs: Double?
+    public var captureMs: Double?
+    public var ocrMs: Double?
+    public var somMs: Double?
+    public var sleepMs: Double?
+    public var streamCacheHit: Bool?
     public var usage: TokenUsage?
     public var costUSD: Double?
     public var actionCount: Int

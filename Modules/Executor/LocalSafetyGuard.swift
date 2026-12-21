@@ -41,7 +41,9 @@ public struct LocalSafetyGuard: SafetyGuardProtocol, Sendable {
         case .click, .doubleClick, .rightClick, .scroll, .find,
              .focusApp, .visualClick, .listWindows,
              .openApp, .openUrl, .spotlightLaunch, .adjustVolume,
-             .inspectScreen, .drawHint, .askConfirm, .speak, .yield, .finish:
+             .inspectScreen, .drawHint, .drawCircle, .drawArrow,
+             .drawShape, .drawStroke, .clearInk, .dragPath,
+             .askConfirm, .speak, .yield, .finish:
             return .allow
         }
     }

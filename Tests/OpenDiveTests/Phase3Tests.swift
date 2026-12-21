@@ -126,8 +126,8 @@ func runPhase3Tests(reporter: TestReporter) async {
         let first = await processDiff(engine, nodes: [save, cancel])
         let saveID = first.nodeMap.values.first { $0.title == "保存" }?.id
         let cancelID = first.nodeMap.values.first { $0.title == "取消" }?.id
-        try TestReporter.require(saveID != nil)
-        try TestReporter.require(cancelID != nil)
+        try TestReporter.expect(saveID != nil)
+        try TestReporter.expect(cancelID != nil)
 
         let modifiedSave = snapshot("Button", "另存为", CGRect(x: 100, y: 200, width: 80, height: 30))
         let help = snapshot("Button", "帮助", CGRect(x: 400, y: 200, width: 80, height: 30))

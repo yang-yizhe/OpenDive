@@ -16,24 +16,33 @@ final class AppWindowManager {
         present(
             id: "settings",
             title: "OpenDive 设置",
-            size: NSSize(width: 720, height: 780),
+            size: NSSize(width: 780, height: 600),
             resizable: true,
             rootView: AnyView(view)
         )
     }
 
-    func showOnboarding(model: AppModel) {
+    func showOnboarding(model: AppModel, initialStep: OnboardingStep = .welcome) {
         let view = OnboardingView(
             model: model,
             permissions: model.permissions,
-            onContinue: { [weak self] in
+            initialStep: initialStep,
+            onFinish: { [weak self] in
                 self?.close(id: "onboarding")
             }
         )
+        let size = NSSize(width: 680, height: 620)
+        if let existing = windows["onboarding"] {
+            existing.contentView = NSHostingView(rootView: AnyView(view))
+            existing.setContentSize(size)
+            NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
         present(
             id: "onboarding",
-            title: "OpenDive 权限引导",
-            size: NSSize(width: 660, height: 500),
+            title: "欢迎使用 OpenDive",
+            size: size,
             resizable: false,
             rootView: AnyView(view)
         )

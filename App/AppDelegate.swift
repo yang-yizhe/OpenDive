@@ -55,8 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             await model.bootstrap()
             model.permissions.refresh()
-            if !model.settings.hasCompletedOnboarding || !model.permissions.allGranted {
-                AppWindowManager.shared.showOnboarding(model: model)
+            if model.settings.onboardingInProgress || !model.settings.hasCompletedOnboarding {
+                let step = OnboardingStep(rawValue: model.settings.onboardingResumeStep) ?? .welcome
+                AppWindowManager.shared.showOnboarding(model: model, initialStep: step)
+            } else if !model.permissions.allGranted {
+                AppWindowManager.shared.showOnboarding(model: model, initialStep: .permissions)
             } else if !model.voiceModelsReady {
                 AppWindowManager.shared.showVoiceModels(model: model)
             }

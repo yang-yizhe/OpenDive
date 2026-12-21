@@ -1,9 +1,10 @@
+import FluidAudio
 import Foundation
 
 public enum VoiceModelKind: String, CaseIterable, Sendable, Identifiable {
     case sileroVAD
     case localVQE
-    case senseVoice
+    case paraformerZh
     case kokoroMandarin
 
     public var id: String { rawValue }
@@ -12,7 +13,7 @@ public enum VoiceModelKind: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .sileroVAD: return "Silero VAD"
         case .localVQE: return "LocalVQE 回声消除"
-        case .senseVoice: return "SenseVoice 中英混合 ASR"
+        case .paraformerZh: return "Paraformer 本地流式语音识别"
         case .kokoroMandarin: return "Kokoro 中文语音合成"
         }
     }
@@ -23,10 +24,10 @@ public enum VoiceModelKind: String, CaseIterable, Sendable, Identifiable {
             return "256 ms 帧级人声检测，用于自然停顿判句与抢跑触发。"
         case .localVQE:
             return "16 ms 实时 AEC / 降噪 / 去混响，参考本机 TTS 播放信号。"
-        case .senseVoice:
-            return "FluidAudio 0.18.7 中支持中文与英文的端侧 ASR（int8 ANE 编码器）。"
+        case .paraformerZh:
+            return "Apple Silicon ANE 本地流式中英语音识别（INT8），零系统权限弹窗，边说边出字。"
         case .kokoroMandarin:
-            return "Kokoro ANE 中文语音，用于“好的 / 停了 / 请确认”等轻量反馈。"
+            return "Kokoro ANE 中文语音（默认关闭），仅在手动开启语音回复时使用。"
         }
     }
 
@@ -34,7 +35,7 @@ public enum VoiceModelKind: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .sileroVAD: return 2
         case .localVQE: return 19
-        case .senseVoice: return 320
+        case .paraformerZh: return 145
         case .kokoroMandarin: return 330
         }
     }
@@ -43,7 +44,7 @@ public enum VoiceModelKind: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .sileroVAD: return "waveform"
         case .localVQE: return "speaker.wave.2"
-        case .senseVoice: return "text.bubble"
+        case .paraformerZh: return "waveform.badge.mic"
         case .kokoroMandarin: return "speaker.wave.3"
         }
     }
@@ -142,8 +143,11 @@ public struct VoiceModelLocator: Sendable {
             return modelsDirectory.appendingPathComponent("silero-vad", isDirectory: true)
         case .localVQE:
             return modelsDirectory.appendingPathComponent("localvqe", isDirectory: true)
-        case .senseVoice:
-            return modelsDirectory.appendingPathComponent("sensevoice-small", isDirectory: true)
+        case .paraformerZh:
+            return modelsDirectory.appendingPathComponent(
+                Repo.paraformerLargeZh.folderName,
+                isDirectory: true
+            )
         case .kokoroMandarin:
             return ttsModelsDirectory
                 .appendingPathComponent("kokoro-82m-coreml", isDirectory: true)
@@ -162,14 +166,11 @@ public struct VoiceModelLocator: Sendable {
             let model = cacheDirectory(for: kind)
                 .appendingPathComponent("localvqe-v1.3-4.8M-16ms.mlmodelc", isDirectory: true)
             return fileManager.fileExists(atPath: model.path)
-        case .senseVoice:
-            let dir = cacheDirectory(for: kind)
-            let required = [
-                "SenseVoicePreprocessor.mlmodelc",
-                "SenseVoiceSmall_int8.mlmodelc",
-                "vocab.json",
-            ]
-            return required.allSatisfy { fileManager.fileExists(atPath: dir.appendingPathComponent($0).path) }
+        case .paraformerZh:
+            return ParaformerModels.modelsExist(
+                at: cacheDirectory(for: kind),
+                precision: .int8
+            )
         case .kokoroMandarin:
             return nonEmptyDirectory(cacheDirectory(for: kind))
         }
@@ -185,6 +186,13 @@ public struct VoiceModelLocator: Sendable {
 
     public var missingModels: [VoiceModelKind] {
         VoiceModelKind.allCases.filter { !isCached($0) }
+    }
+
+    /// Minimal models required to open the microphone immediately.
+    /// `paraformerZh` auto-downloads in the background if missing, and
+    /// `kokoroMandarin` is only needed when the user turns voice reply on.
+    public var missingRequiredModels: [VoiceModelKind] {
+        [VoiceModelKind.sileroVAD, .localVQE].filter { !isCached($0) }
     }
 
     public func archiveDirectories() -> [URL] {

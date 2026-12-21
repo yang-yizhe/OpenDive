@@ -1,5 +1,35 @@
 import Foundation
 
+/// A 2D point in either normalized window coordinates (`0...1`) or global
+/// Quartz screen coordinates (`> 1`).
+public struct ActionPoint: Sendable, Codable, Equatable, Hashable {
+    public let x: Double
+    public let y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+
+    public init(from decoder: Decoder) throws {
+        if var array = try? decoder.unkeyedContainer(),
+           let x = try? array.decode(Double.self),
+           let y = try? array.decode(Double.self)
+        {
+            self.x = x
+            self.y = y
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.x = try container.decode(Double.self, forKey: .x)
+        self.y = try container.decode(Double.self, forKey: .y)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case x, y
+    }
+}
+
 /// Operation names used by the NDJSON wire protocol.
 public enum ActionOp: String, Codable, Sendable, CaseIterable {
     case click
@@ -10,6 +40,12 @@ public enum ActionOp: String, Codable, Sendable, CaseIterable {
     case scroll
     case inspectScreen = "inspect_screen"
     case drawHint = "draw_hint"
+    case drawCircle = "draw_circle"
+    case drawArrow = "draw_arrow"
+    case drawShape = "draw_shape"
+    case drawStroke = "draw_stroke"
+    case clearInk = "clear_ink"
+    case dragPath = "drag_path"
     case askConfirm = "ask_confirm"
     case speak
     case find
@@ -55,10 +91,6 @@ public enum AgentActionParseError: Error, LocalizedError, Sendable, Equatable {
 }
 
 /// Atomic action primitive streamed from the cloud brain.
-///
-/// The first three cases accept either an AX node id or absolute screen
-/// coordinates. Coordinates use the global Quartz screen space (origin at the
-/// top-left of the primary display), matching `AXUIElement` frames.
 public enum AgentAction: Sendable, Equatable, Hashable {
     case click(id: Int?, x: Double?, y: Double?)
     case doubleClick(id: Int?, x: Double?, y: Double?)
@@ -68,6 +100,48 @@ public enum AgentAction: Sendable, Equatable, Hashable {
     case scroll(dx: Double, dy: Double, x: Double?, y: Double?)
     case inspectScreen(reason: String?)
     case drawHint(id: Int?, x: Double?, y: Double?, label: String)
+    /// Circles an AX element (`id`) or a screen/normalized region on the
+    /// fullscreen overlay without touching the underlying app.
+    case drawCircle(
+        id: Int?,
+        x: Double?,
+        y: Double?,
+        width: Double?,
+        height: Double?,
+        color: String?,
+        label: String?
+    )
+    /// Draws a hand-drawn arrow on the fullscreen overlay.
+    case drawArrow(
+        fromX: Double,
+        fromY: Double,
+        toX: Double,
+        toY: Double,
+        color: String?,
+        label: String?
+    )
+    /// Draws a parametric shape or digit (`circle`, `rect`, `check`, `cross`,
+    /// `underline`, `star`, `0`–`9` such as `"8"`) on the fullscreen overlay.
+    case drawShape(
+        shape: String,
+        x: Double,
+        y: Double,
+        size: Double?,
+        color: String?,
+        label: String?
+    )
+    /// Draws a freehand polyline on the fullscreen overlay.
+    case drawStroke(
+        points: [ActionPoint],
+        color: String?,
+        width: Double?,
+        label: String?
+    )
+    /// Clears all screen ink annotations.
+    case clearInk
+    /// Performs a real mouse drag along `points` inside the active app
+    /// (Freeform, drawing boards, sliders, text selection).
+    case dragPath(points: [ActionPoint], durationMs: Int?)
     case askConfirm(message: String)
     case speak(text: String)
     case find(query: String)
@@ -77,14 +151,8 @@ public enum AgentAction: Sendable, Equatable, Hashable {
     case openUrl(url: String)
     case spotlightLaunch(query: String)
     case adjustVolume(operation: VolumeOperation)
-    /// Normalized left click inside the current window: (0, 0) is its
-    /// top-left corner and (1, 1) its bottom-right. Only allowed on a pure
-    /// canvas region with no AX / OCR target.
     case visualClick(x: Double, y: Double)
-    /// Current batch of micro-actions finished; host re-perceives and
-    /// continues the same task.
     case yield
-    /// The overall task goal is complete.
     case finish
 
     public var operation: ActionOp {
@@ -97,6 +165,12 @@ public enum AgentAction: Sendable, Equatable, Hashable {
         case .scroll: .scroll
         case .inspectScreen: .inspectScreen
         case .drawHint: .drawHint
+        case .drawCircle: .drawCircle
+        case .drawArrow: .drawArrow
+        case .drawShape: .drawShape
+        case .drawStroke: .drawStroke
+        case .clearInk: .clearInk
+        case .dragPath: .dragPath
         case .askConfirm: .askConfirm
         case .speak: .speak
         case .find: .find
@@ -112,15 +186,16 @@ public enum AgentAction: Sendable, Equatable, Hashable {
         }
     }
 
-    /// True for actions that change desktop state. These are downgraded to
-    /// annotations in Dry-run mode and must pass the local safety guard.
+    /// True for actions that change desktop state. Overlay-only drawing ops
+    /// never mutate the underlying app and remain available in Dry-run.
     public var isSideEffecting: Bool {
         switch self {
         case .click, .doubleClick, .rightClick, .type, .hotkey, .scroll,
-             .find, .focusApp, .visualClick, .openApp, .openUrl,
+             .dragPath, .find, .focusApp, .visualClick, .openApp, .openUrl,
              .spotlightLaunch, .adjustVolume:
             return true
-        case .inspectScreen, .drawHint, .askConfirm, .speak,
+        case .inspectScreen, .drawHint, .drawCircle, .drawArrow, .drawShape,
+             .drawStroke, .clearInk, .askConfirm, .speak,
              .listWindows, .yield, .finish:
             return false
         }
@@ -145,6 +220,22 @@ public enum AgentAction: Sendable, Equatable, Hashable {
             return "inspect_screen\(reason.map { " (\($0))" } ?? "")"
         case .drawHint(_, _, _, let label):
             return "draw_hint \"\(label)\""
+        case .drawCircle(let id, let x, let y, _, _, _, let label):
+            let suffix = label.map { " \"\($0)\"" } ?? ""
+            return "draw_circle \(Self.targetDescription(id: id, x: x, y: y))\(suffix)"
+        case .drawArrow(let fx, let fy, let tx, let ty, _, let label):
+            let suffix = label.map { " \"\($0)\"" } ?? ""
+            return "draw_arrow (\(Int(fx)),\(Int(fy)))→(\(Int(tx)),\(Int(ty)))\(suffix)"
+        case .drawShape(let shape, _, _, _, _, let label):
+            let suffix = label.map { " \"\($0)\"" } ?? ""
+            return "draw_shape \"\(shape)\"\(suffix)"
+        case .drawStroke(let points, _, _, let label):
+            let suffix = label.map { " \"\($0)\"" } ?? ""
+            return "draw_stroke (\(points.count) pts)\(suffix)"
+        case .clearInk:
+            return "clear_ink"
+        case .dragPath(let points, _):
+            return "drag_path (\(points.count) pts)"
         case .askConfirm(let message):
             return "ask_confirm \"\(message)\""
         case .speak(let text):
@@ -192,6 +283,18 @@ extension AgentAction: Codable {
         var id: Int?
         var x: Double?
         var y: Double?
+        var width: Double?
+        var height: Double?
+        var radius: Double?
+        var size: Double?
+        var from_x: Double?
+        var from_y: Double?
+        var to_x: Double?
+        var to_y: Double?
+        var shape: String?
+        var color: String?
+        var points: [ActionPoint]?
+        var duration_ms: Int?
         var text: String?
         var submit: Bool?
         var keys: [String]?
@@ -252,6 +355,67 @@ extension AgentAction: Codable {
                 throw AgentActionParseError.missingField(op: rawOp, field: "label")
             }
             self = .drawHint(id: wire.id, x: wire.x, y: wire.y, label: label)
+        case .drawCircle:
+            try Self.requireTarget(op: rawOp, id: wire.id, x: wire.x, y: wire.y)
+            let w = wire.width ?? wire.radius.map { $0 * 2 }
+            let h = wire.height ?? wire.radius.map { $0 * 2 }
+            self = .drawCircle(
+                id: wire.id,
+                x: wire.x,
+                y: wire.y,
+                width: w,
+                height: h,
+                color: wire.color,
+                label: wire.label
+            )
+        case .drawArrow:
+            guard let fx = wire.from_x, let fy = wire.from_y,
+                  let tx = wire.to_x, let ty = wire.to_y
+            else {
+                throw AgentActionParseError.missingField(op: rawOp, field: "from_x/from_y/to_x/to_y")
+            }
+            self = .drawArrow(
+                fromX: fx,
+                fromY: fy,
+                toX: tx,
+                toY: ty,
+                color: wire.color,
+                label: wire.label
+            )
+        case .drawShape:
+            guard let shape = wire.shape?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !shape.isEmpty
+            else {
+                throw AgentActionParseError.missingField(op: rawOp, field: "shape")
+            }
+            guard let x = wire.x, let y = wire.y else {
+                throw AgentActionParseError.missingField(op: rawOp, field: "x/y")
+            }
+            self = .drawShape(
+                shape: shape,
+                x: x,
+                y: y,
+                size: wire.size ?? wire.width ?? wire.radius.map { $0 * 2 },
+                color: wire.color,
+                label: wire.label
+            )
+        case .drawStroke:
+            guard let points = wire.points, points.count >= 2 else {
+                throw AgentActionParseError.missingField(op: rawOp, field: "points (至少 2 个点)")
+            }
+            self = .drawStroke(
+                points: points,
+                color: wire.color,
+                width: wire.width,
+                label: wire.label
+            )
+        case .clearInk:
+            self = .clearInk
+        case .dragPath:
+            guard let points = wire.points, points.count >= 2 else {
+                throw AgentActionParseError.missingField(op: rawOp, field: "points (至少 2 个点)")
+            }
+            self = .dragPath(points: points, durationMs: wire.duration_ms)
         case .askConfirm:
             guard let message = wire.message, !message.isEmpty else {
                 throw AgentActionParseError.missingField(op: rawOp, field: "message")
@@ -356,6 +520,38 @@ extension AgentAction: Codable {
             wire.x = x
             wire.y = y
             wire.label = label
+        case .drawCircle(let id, let x, let y, let width, let height, let color, let label):
+            wire.id = id
+            wire.x = x
+            wire.y = y
+            wire.width = width
+            wire.height = height
+            wire.color = color
+            wire.label = label
+        case .drawArrow(let fx, let fy, let tx, let ty, let color, let label):
+            wire.from_x = fx
+            wire.from_y = fy
+            wire.to_x = tx
+            wire.to_y = ty
+            wire.color = color
+            wire.label = label
+        case .drawShape(let shape, let x, let y, let size, let color, let label):
+            wire.shape = shape
+            wire.x = x
+            wire.y = y
+            wire.size = size
+            wire.color = color
+            wire.label = label
+        case .drawStroke(let points, let color, let width, let label):
+            wire.points = points
+            wire.color = color
+            wire.width = width
+            wire.label = label
+        case .clearInk:
+            break
+        case .dragPath(let points, let durationMs):
+            wire.points = points
+            wire.duration_ms = durationMs
         case .askConfirm(let message):
             wire.message = message
         case .speak(let text):
@@ -421,14 +617,10 @@ public struct ActionRecord: Sendable, Codable, Equatable, Identifiable {
 
 /// Extracts NDJSON action objects from streamed content chunks.
 public enum ActionStreamParser {
-    /// Attempts to decode a single cleaned line as an action.
-    /// Returns nil for blank lines and explanatory text so mistyped chatter does
-    /// not tear down an otherwise valid stream.
     public static func parse(line: String) -> Result<AgentAction, AgentActionParseError>? {
         var cleaned = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
 
-        // Models occasionally leak a Markdown fence despite the prompt.
         if cleaned.hasPrefix("```") {
             cleaned = cleaned.drop(while: { $0 == "`" }).trimmingCharacters(in: .whitespaces)
             if cleaned.lowercased().hasPrefix("json") {
@@ -441,7 +633,6 @@ public enum ActionStreamParser {
         cleaned = cleaned.trimmingCharacters(in: CharacterSet(charactersIn: "`"))
         guard !cleaned.isEmpty else { return nil }
         guard cleaned.hasPrefix("{") else { return nil }
-        // Be forgiving if a model emitted prose before an otherwise valid object.
         if let brace = cleaned.firstIndex(of: "{") {
             cleaned = String(cleaned[brace...])
         }

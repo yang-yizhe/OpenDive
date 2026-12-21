@@ -29,7 +29,7 @@
 
 <p align="center">
   <a href="https://github.com/yang-yizhe/OpenDive/releases/latest">
-    <img alt="下载最新 OpenDive DMG" src="https://img.shields.io/badge/Download-v0.1.0%20DMG-111111?style=for-the-badge&logo=apple">
+    <img alt="下载最新 OpenDive DMG" src="https://img.shields.io/badge/Download-v0.2.0-111111?style=for-the-badge&logo=apple">
   </a>
 </p>
 
@@ -37,9 +37,9 @@
   <a href="https://yang-yizhe.github.io/OpenDive/"><strong>官网与四段演示视频 →</strong></a>
 </p>
 
-OpenDive 是一款 **100% 原生 Swift 6 macOS 桌面操控应用**。它把端侧语音级联、语义判停、辅助功能树感知、本地极速通道和高频云端 Computer Use 串成一条链路：不需要 Python、Node.js、Electron、本地 WebSocket 服务或任何随附运行时。
+OpenDive 是一款 **100% 原生 Swift 6 macOS 桌面操控应用**。它把四层端侧全双工语音流水线、语义判停、统一坐标的桌面感知、本地极速通道、全屏悬浮批注和高频云端 Computer Use 串成一条链路：不需要 Python、Node.js、Electron、本地 WebSocket 服务或任何随附运行时。
 
-> **当前版本：v0.1.0（首次公开发布）。** Apple Silicon 安装包见 [Releases](https://github.com/yang-yizhe/OpenDive/releases/latest)。当前为 ad-hoc 签名、未经过 Apple 公证；安装注意事项见下方 [安装](#安装)。
+> **当前版本：v0.2.0。** Apple Silicon 安装包（`.pkg` 与 `.zip`）见 [Releases](https://github.com/yang-yizhe/OpenDive/releases/latest)。当前为 ad-hoc 签名、未经过 Apple 公证；安装注意事项见下方 [安装](#安装)。
 
 ## 演示
 
@@ -49,6 +49,15 @@ OpenDive 是一款 **100% 原生 Swift 6 macOS 桌面操控应用**。它把端�
 - **用语音处理邮箱** —— 登录演示邮箱、打开收件箱和邮件、总结页面、写新邮件。
 - **删文件先确认** —— 选中演示文件，让 OpenDive 删除，在安全确认出现后再确认。
 - **天气，换个城市** —— 打开天气，查看深圳南山，搜索旧金山并打开天气。
+
+## v0.2.0 新特性
+
+- **四层全双工语音流水线**：切换为基于 Apple Silicon ANE 的本地流式 **Paraformer-large-zh（CoreML INT8）**，说话过程中实时输出流式部分转写；结合 macOS 硬件级 **VoiceProcessingIO AEC** 与**可逆 Ducking 打断**（播报中检测到人声先将音量压低至 15%，附和词如“嗯/好/ok”自动恢复音量，停止词或真实指令立即打断并执行）。
+- **Voice-Light 私有抢跑提交门**：流式 `partial` 提前触发后台预感知与预推理，但所有桌面副作用动作与语音播报都在私有提交门前等待 Smart Turn 确认 `finalTranscript`；句末一致时 0ms 直接提交，改口时丢弃旧分支并复用 1.2 秒内的新鲜感知快照。
+- **彻底消除系统“语音识别”权限弹窗**：移除苹果 `SFSpeechRecognizer` 兜底与 `NSSpeechRecognitionUsageDescription`，端侧语音识别不再触发系统语音识别 TCC 弹窗。
+- **全链路坐标统一与多屏加固**：回滚下拉弹窗矩形合并截屏，统一截屏、OCR、归一化 `0...1` 点击与多屏叠加层的 `captureFrame` 坐标系（含外接副屏负坐标偏移）。
+- **极速点击水波纹与全屏悬浮批注（`⌥D`）**：移除阻塞式点击瞄准框，点击立即执行并展示短暂的 Apple 风格水波纹；新增全屏悬浮自由绘制批注，工具条自动跟随鼠标所在显示器，支持参数化手绘红圈、箭头与图形标注。
+- **发声层默认关闭**：默认采用静音字幕反馈（`voiceReplyEnabled = false`），未开启语音播报时跳过 Kokoro 模型预热，需要时可在设置中手动开启。
 
 ## 为什么是 OpenDive
 
@@ -65,22 +74,25 @@ OpenDive 是一款 **100% 原生 Swift 6 macOS 桌面操控应用**。它把端�
 
 ```mermaid
 flowchart LR
-    MIC[麦克风] --> VQE[LocalVQE / AEC] --> VAD[Silero VAD]
+    MIC[麦克风 + VoiceProcessingIO AEC] --> VQE[LocalVQE] --> VAD[Silero VAD]
+    VAD --> ASR[Paraformer-large-zh INT8 ANE 流式 ASR]
     VAD --> ST[Smart Turn v3.2 CoreML]
-    ST --> ASR[SenseVoice 流式 ASR]
-    ASR --> FP{本地极速通道}
-    FP -- 命中 --> EXE[动作执行器]
+    ASR -- partial --> SPEC[Voice-Light 私有抢跑分支]
+    ST -- final 确认 --> GATE{私有提交门}
+    SPEC --> GATE
+    GATE --> FP{本地极速通道}
+    FP -- 命中 --> EXE[动作执行器 + 水波纹 / 笔迹]
     FP -- 未命中 --> CUA[DeepSeek-V4.1-Flash CUA]
-    CUA --> PER[AX 树 + Set-of-Mark 视觉]
+    CUA --> PER[AX 树 + 统一 captureFrame 视觉]
     PER --> CUA
     CUA --> EXE
     EXE --> MAC[macOS 桌面]
-    ASR --> TTS[Kokoro / Pocket TTS]
+    GATE -. 可选 TTS .-> TTS[Kokoro TTS / 可逆 Ducking]
 ```
 
 | 层级 | 实际发生的事情 |
 | :--- | :--- |
-| **语音反射** | FluidAudio LocalVQE → Silero VAD → Smart Turn v3.2 → SenseVoice ASR → 可选 Kokoro TTS，全部在端侧完成。 |
+| **听觉层（端侧流式）** | macOS 硬件 `VoiceProcessingIO` AEC → FluidAudio LocalVQE → Silero VAD → **Paraformer-large-zh（CoreML INT8 ANE）** 实时输出流式 `partial` 与本地 `final`（彻底告别系统语音识别弹窗）。 |
 | **语义判停** | VAD 在约 150ms 静音后给出候选终点，交由 Smart Turn（16.8MB，CPU 推理）判断。`p ≥ 0.5` 才放行；低于阈值继续保持同一话轮；另有最长等待兜底。 |
 | **本地极速通道** | 打开/切换应用、网址、滚动、上一页/下一页、静音/音量、停止词在本地直接执行，不发云端请求。 |
 | **云端 CUA** | 将 AX 全量摘要与最新 Set-of-Mark 图发送给 DeepSeek，动作以 NDJSON 流式返回并实时执行。 |
@@ -91,12 +103,12 @@ flowchart LR
 
 系统要求：**macOS 14 Sonoma 或更新版本**、**Apple Silicon（arm64）**、可用麦克风，以及一个 DeepSeek 兼容的 API Key（或本地 OpenAI 兼容端点）。
 
-1. 打开 [最新 Release](https://github.com/yang-yizhe/OpenDive/releases/latest)，下载 `OpenDive-v0.1.0-arm64.dmg`。
-2. 打开 DMG，将 **OpenDive** 拖入 **Applications**。
+1. 打开 [最新 Release](https://github.com/yang-yizhe/OpenDive/releases/latest)，下载 `OpenDive-v0.2.0-arm64.pkg`（安装包）或 `OpenDive-v0.2.0-arm64.zip`。
+2. 运行 `.pkg` 安装包，或解压 `.zip` 后将 **OpenDive** 拖入 **Applications**。
 3. 当前社区构建为 **ad-hoc 签名、未公证**。若被 Gatekeeper 拦截，请右键应用 → **打开**，或在 **系统设置 → 隐私与安全性** 中允许。
 4. 启动 OpenDive。它是菜单栏应用，在菜单栏寻找闪光/放大镜图标。
 
-DMG 约 24MB。语音模型不随包分发，首次使用时会自动下载（见下文）。
+安装包约 9MB。语音模型不随包分发，首次使用时会自动下载（见下文）。
 
 ### 首次运行清单
 
@@ -106,7 +118,7 @@ DMG 约 24MB。语音模型不随包分发，首次使用时会自动下载（�
    - **录屏权限**：AX 稀疏场景的 Set-of-Mark 截图。
    - 打开 **录屏权限** 后需要退出并重新打开 OpenDive。如果开关显示“已开”但应用仍提示未授权，通常旧构建留下了 TCC 条目；先确认只保留一份 OpenDive，再用 `tccutil reset ScreenCapture com.opendive.app` 重置旧条目，重新打开权限并重启应用。
    - 只保留 `/Applications` 里的这一份 OpenDive。`build/` 里的旧副本会让 TCC 和 Spotlight 产生混淆。
-2. **下载语音模型**：在语音模型窗口下载 FluidAudio 模型组（Silero VAD、LocalVQE、SenseVoice、Kokoro，合计约 670MB）。支持 Hugging Face 官方源、HF-Mirror 与自定义镜像。Smart Turn v3.2（约 17MB）会在首次使用时自动下载。
+2. **下载语音模型**：在语音模型窗口下载 FluidAudio 模型组（Silero VAD、LocalVQE、Paraformer-large-zh INT8；Kokoro TTS 默认关闭可按需下载）。支持 Hugging Face 官方源、HF-Mirror 与自定义镜像。Smart Turn v3.2（约 17MB）会在首次使用时自动下载。
 3. **填写 API Key**：菜单栏 → **设置** → 选择 DeepSeek 官方 / OpenRouter / 自定义端点，填写 Base URL、Model ID、API Key，保存到钥匙串并点击 **测试连接**。
 4. **开始监听**：菜单栏面板 → **开启语音监听**。默认唤醒快捷键为 `option+cmd+space`，但在部分 macOS 版本上会和 Finder 搜索冲突；如遇冲突请在 **设置 → 唤醒快捷键** 中换一个组合。点击刘海/灵动岛区域也能唤醒休眠中的语音监听。
 
@@ -154,7 +166,7 @@ OpenDive 在运行时下载开源模型，模型文件不在本仓库中：
 
 | 模型 | 用途 | 来源 |
 | :--- | :--- | :--- |
-| Silero VAD、LocalVQE v1.3、SenseVoiceSmall int8、Kokoro ANE | 本地语音链路 | FluidAudio ModelHub（Hugging Face / HF-Mirror / 自定义镜像） |
+| Silero VAD、LocalVQE v1.3、Paraformer-large-zh INT8 ANE、Kokoro ANE（可选） | 本地全双工语音链路 | FluidAudio ModelHub（`FluidInference/paraformer-large-zh-coreml`，Hugging Face / HF-Mirror / 自定义镜像） |
 | Smart Turn v3.2 CoreML（8M 参数） | 语义判停 | [`aufklarer/Smart-Turn-v3.2-CoreML`](https://huggingface.co/aufklarer/Smart-Turn-v3.2-CoreML)（BSD-2-Clause） |
 
 Smart Turn 缓存位置：
@@ -195,10 +207,10 @@ xcodegen generate
 - [用户手册（中文）](docs/USER_GUIDE.zh-CN.md) · [User guide (English)](docs/USER_GUIDE.md)
 - [隐私说明（中文）](PRIVACY.zh-CN.md) · [Privacy](PRIVACY.md)
 - [参与贡献](CONTRIBUTING.md) · [安全披露](SECURITY.md)
-- [更新日志](CHANGELOG.md) · [v0.1.0 发布说明](docs/releases/v0.1.0.md)
+- [更新日志](CHANGELOG.md) · [v0.2.0 发布说明](docs/releases/v0.2.0.md)
 - [第三方许可](THIRD_PARTY_LICENSES.md)
 
-## 已知限制（v0.1.0）
+## 已知限制（v0.2.0）
 
 - 首次公开发布，UI 文案和个别网站边界场景仍可能有粗糙之处。
 - 仅 Apple Silicon；没有 Intel 构建。

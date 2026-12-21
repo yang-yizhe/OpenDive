@@ -22,11 +22,17 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var listeningEnabled = false
     @Published public private(set) var lastConnectionResult: ConnectionTestResult?
     @Published public private(set) var voiceModelsReady = false
+    @Published public private(set) var isPreviewingVoice = false
+    @Published public private(set) var voicePreviewStatus: String?
     public private(set) var orchestrator: OrchestratorActor?
 
     private var telemetryRefreshTask: Task<Void, Never>?
     private var liveRuntime: LiveRuntimeBox?
+    private var orchestratorOverlay: DesktopOverlayManager?
+    private var orchestratorVoice: FluidAudioReflexEngine?
+    private let systemSpeechPreview = SystemSpeechPlaybackService()
     private var wakeShortcutMonitor: GlobalWakeShortcutMonitor?
+    private var annotationShortcutMonitor: GlobalWakeShortcutMonitor?
     private var runtimeSwitchTask: Task<Void, Never>?
     private var runtimeRestartPending = false
     private var isWakingLiveRuntime = false
@@ -62,15 +68,22 @@ public final class AppModel: ObservableObject {
                 self?.scheduleRuntimeRestart()
             }
             .store(in: &settingsCancellables)
+        settings.$voiceReplyEnabled
+            .sink { [weak self] enabled in
+                Task { @MainActor [weak self] in
+                    self?.orchestratorOverlay?.setVoiceReplyEnabled(enabled)
+                    (self?.liveRuntime?.overlay as? DesktopOverlayManager)?.setVoiceReplyEnabled(enabled)
+                }
+            }
+            .store(in: &settingsCancellables)
     }
 
     public var menuBarSymbol: String {
         switch hud.state {
         case .executing, .speculating: return "sparkles"
         case .listening: return "waveform"
-        case .paused: return "pause.circle"
-        case .waitingConfirm: return "exclamationmark.bubble"
-        case .idle: return "sparkle.magnifyingglass"
+        case .waitingConfirm: return "exclamationmark.bubble.fill"
+        case .idle, .paused: return "waveform.slash"
         }
     }
 
@@ -95,11 +108,19 @@ public final class AppModel: ObservableObject {
         let wake = GlobalWakeShortcutMonitor()
         wake.onTrigger = { [weak self] in
             Task { @MainActor [weak self] in
-                await self?.wakeLiveRuntimeIfSleeping()
+                await self?.toggleListeningFromShortcut()
             }
         }
         wake.start(shortcut: settings.wakeShortcut)
         wakeShortcutMonitor = wake
+        let annotate = GlobalWakeShortcutMonitor()
+        annotate.onTrigger = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.toggleAnnotationMode()
+            }
+        }
+        annotate.start(shortcut: "option+d")
+        annotationShortcutMonitor = annotate
         await startSelectedRuntime()
     }
 
@@ -202,12 +223,109 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    /// Confirmation controls now live in the menu bar panel because the HUD
-    /// capsule is intentionally click-through and non-key.
+    /// Confirmation controls live in both the expanded Dynamic Island and the
+    /// menu bar panel.
     public func respondToConfirmation(_ confirmed: Bool) {
         Task {
             await orchestrator?.respondToConfirmation(confirmed)
         }
+    }
+
+    /// Submits a typed command from the expanded Dynamic Island input field.
+    public func submitTextCommand(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        Task {
+            if orchestrator == nil && !wantsLiveRuntime {
+                await bootstrapOrchestrator()
+            }
+            await orchestrator?.submitTextCommand(trimmed)
+        }
+    }
+
+    /// Toggles AI spoken voice replies (captions always stay visible).
+    public func toggleVoiceReply() {
+        settings.voiceReplyEnabled.toggle()
+        log(settings.voiceReplyEnabled ? "已开启 AI 语音回复" : "已静音 AI 语音回复（仅保留文字字幕）", level: .info)
+    }
+
+    /// Toggles fullscreen interactive screen annotation mode (`⌥D`).
+    public func toggleAnnotationMode() async {
+        if let orchestrator {
+            let enabled = await orchestrator.toggleAnnotationMode()
+            log(enabled ? "已进入屏幕批注模式（⌥D / Esc 退出，画圈后直接说话）" : "已退出屏幕批注模式", level: .info)
+            return
+        }
+        if let overlay = liveRuntime?.overlay {
+            let current = await overlay.isAnnotationModeEnabled()
+            await overlay.setAnnotationMode(!current)
+            log(!current ? "已进入屏幕批注模式（⌥D / Esc 退出）" : "已退出屏幕批注模式", level: .info)
+        }
+    }
+
+    /// Auditions the currently selected TTS engine and voice pack.
+    public func previewVoiceReply() {
+        let sample: String
+        switch settings.replyLanguage {
+        case .english:
+            sample = "Hi, I am OpenDive. Tell me what you would like to do next."
+        case .chinese, .automatic:
+            sample = "你好，我是 OpenDive。随时告诉我你需要处理什么。"
+        }
+        let prefs = TTSPreferences(
+            enabled: true,
+            engine: settings.ttsEngine,
+            kokoroVoiceID: settings.kokoroVoiceID,
+            systemVoiceIdentifier: settings.systemVoiceIdentifier,
+            speechRate: settings.ttsSpeechRate
+        )
+        isPreviewingVoice = true
+        voicePreviewStatus = prefs.engine == .kokoro ? "正在加载音色并合成…" : "正在播放系统语音…"
+        Task { [weak self] in
+            guard let self else { return }
+            switch prefs.engine {
+            case .system:
+                self.systemSpeechPreview.stop()
+                self.systemSpeechPreview.speak(
+                    text: sample,
+                    voiceIdentifier: prefs.systemVoiceIdentifier,
+                    speedMultiplier: prefs.speechRate
+                ) { [weak self] in
+                    Task { @MainActor in
+                        self?.isPreviewingVoice = false
+                        self?.voicePreviewStatus = nil
+                    }
+                }
+            case .kokoro:
+                let engine = self.orchestratorVoice ?? FluidAudioReflexEngine()
+                do {
+                    try await engine.previewSpeak(sample, preferences: prefs)
+                    self.isPreviewingVoice = false
+                    self.voicePreviewStatus = nil
+                } catch {
+                    self.isPreviewingVoice = false
+                    self.voicePreviewStatus = "试听失败：\(error.localizedDescription)"
+                    self.log("试听 Kokoro 语音失败：\(error.localizedDescription)", level: .warning)
+                }
+            }
+        }
+    }
+
+    /// Bidirectional global shortcut handler: toggles voice listening ON or OFF.
+    public func toggleListeningFromShortcut() async {
+        if wantsLiveRuntime {
+            if let liveRuntime, liveRuntime.session.isRunning, !liveRuntime.session.isSuspended {
+                toggleListening()
+                log("快捷键已暂停实时语音监听", level: .info)
+            } else {
+                toggleListening()
+                log("快捷键已开启实时语音监听", level: .info)
+            }
+            return
+        }
+        let wasListening = listeningEnabled
+        toggleListening()
+        log(wasListening ? "快捷键已暂停语音监听" : "快捷键已开启语音监听", level: .info)
     }
 
     /// Shows a sample answer in the same caption surface used by the model.
@@ -302,9 +420,13 @@ public final class AppModel: ObservableObject {
         stopTelemetryPolling()
         wakeShortcutMonitor?.stop()
         wakeShortcutMonitor = nil
+        annotationShortcutMonitor?.stop()
+        annotationShortcutMonitor = nil
         runtimeSwitchTask?.cancel()
         runtimeSwitchTask = nil
         orchestrator = nil
+        orchestratorOverlay = nil
+        orchestratorVoice = nil
         liveRuntime = nil
     }
 
@@ -314,12 +436,17 @@ public final class AppModel: ObservableObject {
         stopTelemetryPolling()
         wakeShortcutMonitor?.stop()
         wakeShortcutMonitor = nil
+        annotationShortcutMonitor?.stop()
+        annotationShortcutMonitor = nil
         runtimeSwitchTask?.cancel()
         runtimeSwitchTask = nil
         let orchestrator = self.orchestrator
         let liveRuntime = self.liveRuntime
         self.orchestrator = nil
+        self.orchestratorOverlay = nil
+        self.orchestratorVoice = nil
         self.liveRuntime = nil
+        systemSpeechPreview.stop()
         await orchestrator?.stop()
         await liveRuntime?.stop()
     }
@@ -398,7 +525,15 @@ public final class AppModel: ObservableObject {
 
     private func makeLiveOverlay() -> DesktopOverlayManager {
         DesktopOverlayManager(
-            captionPositionProvider: { [settings] in settings.captionPosition }
+            captionPositionProvider: { [settings] in settings.captionPosition },
+            islandDisplayModeProvider: { [settings] in settings.islandDisplayMode },
+            pinnedScreenDisplayIDProvider: { [settings] in settings.pinnedScreenDisplayID },
+            onIslandDisplayModeChange: { [settings] mode in
+                settings.islandDisplayMode = mode
+            },
+            onPinnedScreenChange: { [settings] displayID in
+                settings.pinnedScreenDisplayID = displayID
+            }
         )
     }
 
@@ -445,6 +580,7 @@ public final class AppModel: ObservableObject {
         )
         let box = LiveRuntimeBox(gemini: brain, overlay: overlay)
         self.liveRuntime = box
+        overlay.setVoiceReplyEnabled(settings.voiceReplyEnabled)
         overlay.setCallbacks(OverlayCallbacks(
             onModeChange: { [weak self] newMode in
                 self?.setMode(newMode)
@@ -456,6 +592,12 @@ public final class AppModel: ObservableObject {
             onCancel: {},
             onWake: { [weak self] in
                 Task { await self?.wakeLiveRuntimeIfSleeping() }
+            },
+            onToggleVoiceReply: { [weak self] in
+                self?.toggleVoiceReply()
+            },
+            onToggleAnnotation: { [weak self] in
+                Task { await self?.toggleAnnotationMode() }
             }
         ))
         await brain.start()
@@ -578,11 +720,36 @@ public final class AppModel: ObservableObject {
                 await MainActor.run { ActiveApplicationHistory.shared.targetForPerception() }
             }
         )
-        let voice = FluidAudioReflexEngine()
+        let voice = FluidAudioReflexEngine(
+            ttsPreferencesProvider: { [settings] in
+                await MainActor.run { settings.ttsPreferences }
+            },
+            asrConfigurationProvider: { [settings, keychain] in
+                await MainActor.run {
+                    let key = try? keychain.loadAPIKey(for: settings.providerPreset.rawValue)
+                    return ASRConfiguration(
+                        baseURL: settings.baseURL,
+                        apiKey: key,
+                        preferCloudASR: true
+                    )
+                }
+            }
+        )
         let executor = ActionExecutor()
         let overlay = DesktopOverlayManager(
-            captionPositionProvider: { [settings] in settings.captionPosition }
+            captionPositionProvider: { [settings] in settings.captionPosition },
+            islandDisplayModeProvider: { [settings] in settings.islandDisplayMode },
+            pinnedScreenDisplayIDProvider: { [settings] in settings.pinnedScreenDisplayID },
+            onIslandDisplayModeChange: { [settings] mode in
+                settings.islandDisplayMode = mode
+            },
+            onPinnedScreenChange: { [settings] displayID in
+                settings.pinnedScreenDisplayID = displayID
+            }
         )
+        overlay.setVoiceReplyEnabled(settings.voiceReplyEnabled)
+        self.orchestratorOverlay = overlay
+        self.orchestratorVoice = voice
         let emergencyMonitor = EmergencyStopMonitor()
         let metadataProvider: @Sendable () async -> BrainMetadata = { [settings] in
             await MainActor.run {
@@ -635,10 +802,41 @@ public final class AppModel: ObservableObject {
             },
             onWake: { [weak self] in
                 Task { await self?.wakeLiveRuntimeIfSleeping() }
+            },
+            onSubmitText: { [weak self] text in
+                self?.submitTextCommand(text)
+            },
+            onToggleVoiceReply: { [weak self] in
+                self?.toggleVoiceReply()
+            },
+            onToggleAnnotation: { [weak self] in
+                Task { await self?.toggleAnnotationMode() }
             }
         ))
+        overlay.onAnnotationModeChanged = { [weak emergencyMonitor] enabled in
+            Task { await emergencyMonitor?.setAnnotating(enabled) }
+        }
         self.orchestrator = orchestrator
         await orchestrator.start()
         await refreshVoiceModelStatus()
+
+        // Preload voice CoreML models (VAD/VQE/SmartTurn/Kokoro), installed
+        // app index, and API TLS connection in the background right after
+        // launch so the very first command has zero cold-start lag.
+        let baseURL = settings.baseURL
+        Task.detached(priority: .utility) {
+            _ = await ApplicationCatalog.shared.allEntries()
+        }
+        Task.detached(priority: .utility) {
+            guard let url = URL(string: baseURL) else { return }
+            var request = URLRequest(url: url)
+            request.httpMethod = "HEAD"
+            request.timeoutInterval = 3.0
+            _ = try? await URLSession.shared.data(for: request)
+        }
+        Task.detached(priority: .utility) {
+            try? await SmartTurnModel.ensureDownloaded()
+            await voice.prewarm()
+        }
     }
 }

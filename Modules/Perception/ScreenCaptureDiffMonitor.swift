@@ -121,10 +121,12 @@ public struct ScreenCaptureState: Sendable, Equatable {
 public struct CapturedWindowImage: @unchecked Sendable {
     public let image: CGImage
     public let windowFrame: CGRect
+    public let fromStreamCache: Bool
 
-    public init(image: CGImage, windowFrame: CGRect) {
+    public init(image: CGImage, windowFrame: CGRect, fromStreamCache: Bool = false) {
         self.image = image
         self.windowFrame = windowFrame
+        self.fromStreamCache = fromStreamCache
     }
 }
 
@@ -152,7 +154,7 @@ public actor ScreenCaptureDiffMonitor {
             analysisLongEdge: Int = 320,
             changeThreshold: Double = 2.0,
             maxScreenshotDimension: Int = 1280,
-            jpegQuality: Double = 0.72
+            jpegQuality: Double = 0.68
         ) {
             self.fps = fps
             self.analysisWidth = analysisWidth
@@ -348,7 +350,8 @@ public actor ScreenCaptureDiffMonitor {
             return nil
         }
 
-        let aspect = max(window.frame.width / max(window.frame.height, 1), 0.01)
+        let captureRect = window.frame
+        let aspect = max(captureRect.width / max(captureRect.height, 1), 0.01)
         let longEdge = max(16, targetLongEdge)
         let width: Int
         let height: Int
@@ -375,7 +378,7 @@ public actor ScreenCaptureDiffMonitor {
                 contentFilter: filter,
                 configuration: streamConfiguration
             )
-            return (image, window.frame)
+            return (image, captureRect)
         } catch {
             return nil
         }

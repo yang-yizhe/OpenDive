@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import AXorcist
 import CoreGraphics
 import Foundation
@@ -134,13 +135,16 @@ public final class ActionExecutor: ActionExecutorProtocol {
         case .rightClick(let id, let x, let y):
             return try executeClick(kind: .right, id: id, x: x, y: y, context: context)
         case .type(let text, let submit):
-            return try await executeType(text: text, submit: submit)
+            return try await executeType(text: text, submit: submit, context: context)
         case .hotkey(let keys):
             try poster.sendHotkey(keys: keys)
             return .executed("hotkey \(keys.joined(separator: "+")) via CGEvent")
         case .scroll(let dx, let dy, let x, let y):
             return try executeScroll(dx: dx, dy: dy, x: x, y: y)
-        case .inspectScreen, .drawHint, .askConfirm, .speak,
+        case .dragPath(let points, let durationMs):
+            return try executeDragPath(points: points, durationMs: durationMs, context: context)
+        case .inspectScreen, .drawHint, .drawCircle, .drawArrow, .drawShape,
+             .drawStroke, .clearInk, .askConfirm, .speak,
              .yield, .finish, .find:
             return .skipped("该动作由编排层或叠加层处理")
         case .listWindows:
@@ -372,7 +376,13 @@ public final class ActionExecutor: ActionExecutorProtocol {
                 throw ExecutorError.invalidFrame(id: id)
             }
 
-            if kind == .left, !isBrowser, let element = node.element {
+            // Native PopUpButton / MenuButton controls often block AXPress
+            // until the popup closes; direct CGEvent click opens the dropdown
+            // cleanly and returns immediately for the next perception round.
+            let prefersDirectCGClick = isBrowser
+                || node.role == "PopUpButton"
+                || node.role == "MenuButton"
+            if kind == .left, !prefersDirectCGClick, let element = node.element {
                 if (try? element.performAction(.press)) != nil {
                     return .executed("click #\(id) via AXPress")
                 }
@@ -393,8 +403,20 @@ public final class ActionExecutor: ActionExecutorProtocol {
             guard x.isFinite, y.isFinite else {
                 throw ExecutorError.missingCoordinatePair
             }
-            poster.click(at: CGPoint(x: x, y: y), kind: kind)
-            return .executed("\(kindLabel(kind)) (\(Int(x)), \(Int(y))) via CGEvent")
+            let point: CGPoint
+            if (0...1).contains(x), (0...1).contains(y),
+               let frame = context.windowFrame,
+               frame.width > 0, frame.height > 0
+            {
+                point = CGPoint(
+                    x: frame.minX + CGFloat(x) * frame.width,
+                    y: frame.minY + CGFloat(y) * frame.height
+                )
+            } else {
+                point = CGPoint(x: x, y: y)
+            }
+            poster.click(at: point, kind: kind)
+            return .executed("\(kindLabel(kind)) (\(Int(point.x)), \(Int(point.y))) via CGEvent")
         }
         if x != nil || y != nil {
             throw ExecutorError.missingCoordinatePair
@@ -402,13 +424,29 @@ public final class ActionExecutor: ActionExecutorProtocol {
         throw ExecutorError.missingCoordinates
     }
 
-    private func executeType(text: String, submit: Bool) async throws -> ActionExecutionOutcome {
+    private func executeType(
+        text: String,
+        submit: Bool,
+        context: ExecutionContext
+    ) async throws -> ActionExecutionOutcome {
         if text.isEmpty {
             if submit {
                 poster.sendReturn()
                 return .executed("提交回车")
             }
             return .skipped("空文本")
+        }
+
+        // Fast native path: in non-browser apps, try setting AXValue directly on
+        // an empty focused text field so we skip the 120ms clipboard-paste round
+        // trip and leave the user's clipboard untouched.
+        if !ClickStrategyResolver.isBrowser(bundleID: context.frontmostBundleID),
+           tryDirectAXTextInsert(text)
+        {
+            if submit {
+                poster.sendReturn()
+            }
+            return .executed("type \(text.count) chars via AXValue")
         }
 
         switch TextInputStrategyResolver.strategy(for: text) {
@@ -439,6 +477,62 @@ public final class ActionExecutor: ActionExecutorProtocol {
         }
     }
 
+    private func tryDirectAXTextInsert(_ text: String) -> Bool {
+        let systemWide = AXUIElementCreateSystemWide()
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            systemWide,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedRef
+        ) == .success,
+            let focusedRef
+        else {
+            return false
+        }
+        let element = focusedRef as! AXUIElement
+
+        var roleRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            element,
+            kAXRoleAttribute as CFString,
+            &roleRef
+        ) == .success,
+            let role = roleRef as? String,
+            ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role)
+        else {
+            return false
+        }
+
+        var settable = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(
+            element,
+            kAXValueAttribute as CFString,
+            &settable
+        ) == .success, settable.boolValue else {
+            return false
+        }
+
+        // Only direct-set when the field is currently empty so we never
+        // overwrite existing text that the user meant to append to.
+        var currentRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(
+            element,
+            kAXValueAttribute as CFString,
+            &currentRef
+        ) == .success,
+            let current = currentRef as? String,
+            !current.isEmpty
+        {
+            return false
+        }
+
+        return AXUIElementSetAttributeValue(
+            element,
+            kAXValueAttribute as CFString,
+            text as CFTypeRef
+        ) == .success
+    }
+
     private func executeScroll(dx: Double, dy: Double, x: Double?, y: Double?) throws -> ActionExecutionOutcome {
         guard dx.isFinite, dy.isFinite else {
             throw ExecutorError.invalidScroll
@@ -459,6 +553,36 @@ public final class ActionExecutor: ActionExecutorProtocol {
             return .executed("scroll dx=\(Int(dx)) dy=\(Int(dy)) at (\(Int(point.x)), \(Int(point.y))) via CGEvent")
         }
         return .executed("scroll dx=\(Int(dx)) dy=\(Int(dy)) at cursor via CGEvent")
+    }
+
+    private func executeDragPath(
+        points: [ActionPoint],
+        durationMs: Int?,
+        context: ExecutionContext
+    ) throws -> ActionExecutionOutcome {
+        guard points.count >= 2 else {
+            throw ExecutorError.unsupportedAction("drag_path 至少需要 2 个点")
+        }
+        let allNormalized = points.allSatisfy {
+            $0.x.isFinite && $0.y.isFinite && (0...1).contains($0.x) && (0...1).contains($0.y)
+        }
+        let resolved: [CGPoint]
+        if allNormalized, let frame = context.windowFrame, frame.width > 0, frame.height > 0 {
+            resolved = points.map {
+                CGPoint(
+                    x: frame.minX + CGFloat($0.x) * frame.width,
+                    y: frame.minY + CGFloat($0.y) * frame.height
+                )
+            }
+        } else {
+            guard points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else {
+                throw ExecutorError.missingCoordinatePair
+            }
+            resolved = points.map { CGPoint(x: $0.x, y: $0.y) }
+        }
+        let duration = max(40, min(600, durationMs ?? 180))
+        poster.dragPath(points: resolved, durationMs: duration)
+        return .executed("drag_path \(resolved.count) pts (\(duration)ms) via CGEvent")
     }
 
     private func kindLabel(_ kind: MouseClickKind) -> String {

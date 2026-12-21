@@ -62,6 +62,7 @@ private struct ActiveTaskState: Sendable {
             strategyHint: hint,
             reasoningModeOverride: Self.shouldEscalateReasoning(
                 goal: goal,
+                mode: mode,
                 stepCount: stepCount,
                 consecutiveNoChange: consecutiveNoChange,
                 consecutiveFailures: consecutiveFailures
@@ -71,13 +72,17 @@ private struct ActiveTaskState: Sendable {
 
     private static func shouldEscalateReasoning(
         goal: String,
+        mode: TaskExecutionMode,
         stepCount: Int,
         consecutiveNoChange: Int,
         consecutiveFailures: Int
     ) -> Bool {
         if consecutiveNoChange >= 2 || consecutiveFailures >= 2 { return true }
-        // Layer 3: for a complex multi-step instruction, spend thinking on the
-        // first planning round only; subsequent micro-actions run fast again.
+        // Continuous loops (e.g. games, repetitive tasks) stay in fast mode
+        // unless genuinely stalled.
+        if mode == .continuous { return false }
+        // Layer 3: for a complex multi-step instruction, spend low-effort
+        // thinking on the first planning round only.
         return stepCount <= 1 && TaskComplexityPolicy.requiresReasoning(goal)
     }
 }
@@ -128,6 +133,17 @@ public actor OrchestratorActor {
     private var activeTask: ActiveTaskState?
     private var conversationMemory: [ConversationTurn] = []
     private var currentSpokenText: String?
+    private var softPausedForSpeech = false
+    private var softPauseWaiters: [CheckedContinuation<Void, Never>] = []
+    private var softPauseAutoResumeTask: Task<Void, Never>?
+    private var duckingRestoreTask: Task<Void, Never>?
+    /// Voice-Light private speculative execution gate: side effects and TTS
+    /// pause here until Smart Turn confirms the final transcript.
+    private var speculativeCommitWaiters: [UUID: [CheckedContinuation<Bool, Never>]] = [:]
+    private var speculativeCommittedIDs: Set<UUID> = []
+    /// Short-lived pre-captured perception snapshot so a rejected speculative
+    /// turn can immediately reuse the fresh screen state (< 1.2s).
+    private var recentSpeculativePerception: (capturedAt: Date, payload: PerceptionPayload)?
 
     private var pendingConfirmationRequest: ConfirmationRequest?
     private var confirmationContinuation: CheckedContinuation<Bool, Never>?
@@ -267,6 +283,7 @@ public actor OrchestratorActor {
                 guard voiceSleeping else { return }
                 do {
                     try await voice.resumeCapture()
+                    await perceptionEngine.startBackgroundMonitoring()
                     voiceSleeping = false
                     state = .listening
                     hud.isListening = true
@@ -359,6 +376,7 @@ public actor OrchestratorActor {
         guard voiceEnabled, !voiceSleeping else { return }
         await voice.stopSpeaking()
         await voice.pauseCapture()
+        await perceptionEngine.stopBackgroundMonitoring()
         voiceSleeping = true
         state = .idle
         hud.isListening = false
@@ -387,6 +405,36 @@ public actor OrchestratorActor {
         await log("用户触发了停止", .warning)
     }
 
+    /// Toggles fullscreen interactive screen annotation mode (`⌥D`).
+    /// If Drive mode is actively running a task, softly pauses it first so
+    /// drawing with the mouse never fights with AI cursor control.
+    public func toggleAnnotationMode() async -> Bool {
+        let currentlyEnabled = await overlay.isAnnotationModeEnabled()
+        let next = !currentlyEnabled
+        await setAnnotationMode(next)
+        return next
+    }
+
+    public func setAnnotationMode(_ enabled: Bool) async {
+        if enabled {
+            if activeTask != nil || generationTask != nil {
+                await abortCurrentTask(
+                    nextState: voiceEnabled ? .listening : .paused,
+                    statusMessage: "已暂停任务，进入屏幕批注模式（画圈后直接说话）",
+                    clearTranscripts: false,
+                    stopReason: nil
+                )
+            }
+            await emergencyMonitor?.setAnnotating(true)
+            await overlay.setAnnotationMode(true)
+            await log("进入屏幕批注模式（⌥D / Esc 退出）", .info)
+        } else {
+            await overlay.setAnnotationMode(false)
+            await emergencyMonitor?.setAnnotating(false)
+            await log("退出屏幕批注模式", .info)
+        }
+    }
+
     public func respondToConfirmation(_ confirmed: Bool) async {
         await resolveConfirmation(confirmed)
     }
@@ -395,6 +443,81 @@ public actor OrchestratorActor {
     /// cloud model. Exposed for the settings preview button.
     public func previewAssistantCaption(_ text: String) async {
         await overlay.showAssistantCaption(text)
+    }
+
+    /// Submits a typed command from the Dynamic Island text input bar. Works
+    /// whether or not voice listening is currently enabled.
+    public func submitTextCommand(_ text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        lastVoiceActivityAt = Date()
+        hud.partialTranscript = ""
+        latestPartialText = ""
+        hud.finalTranscript = trimmed
+
+        if state == .waitingConfirm {
+            switch VoiceConfirmationMatcher.evaluate(trimmed) {
+            case .confirm:
+                await resolveConfirmation(true)
+            case .cancel:
+                await resolveConfirmation(false)
+            case .unknown:
+                hud.statusMessage = "请输入“确认”或“取消”，或点击按钮"
+                await publishHUD()
+            }
+            return
+        }
+
+        if VoiceStopWordMatcher.matches(trimmed) {
+            if activeTask != nil {
+                await stopActiveTaskByVoice()
+            } else {
+                await voice.stopSpeaking()
+                await publishHUD()
+            }
+            return
+        }
+
+        if await voice.isSpeaking() {
+            await voice.stopSpeaking()
+            hud.isSpeaking = false
+        }
+
+        var localPlan: LocalFastPlan?
+        if mode != .dryRun,
+           TaskIntentPolicy.mode(for: trimmed) == .single,
+           activeTask == nil || activeTask?.mode == .single
+        {
+            localPlan = await LocalFastPathRouter.plan(for: trimmed)
+        }
+        if let localPlan {
+            if activeTask != nil {
+                await abortCurrentTask(
+                    nextState: .paused,
+                    statusMessage: "",
+                    clearTranscripts: false,
+                    stopReason: nil
+                )
+            }
+            rememberUserTurn(trimmed)
+            await executeLocalFastPlan(intent: trimmed, plan: localPlan, t1Ms: nil)
+            return
+        }
+
+        if let task = activeTask, task.mode == .continuous {
+            rememberUserTurn(trimmed)
+            if var updated = activeTask, updated.id == task.id {
+                updated.steering.append(trimmed)
+                activeTask = updated
+            }
+            hud.statusMessage = "已收到文字改向指令，下一轮生效：\(String(trimmed.prefix(36)))"
+            await log("文字改向指令：\(trimmed)", .info)
+            await publishHUD()
+            return
+        }
+
+        rememberUserTurn(trimmed)
+        await startGeneration(intent: trimmed, speculative: false, t1Ms: nil)
     }
 
     // MARK: - Voice events
@@ -414,22 +537,42 @@ public actor OrchestratorActor {
             // Confirmation is resolved by the explicit final transcript
             // ("确认"/"取消") and the confirmation buttons.
             if state == .waitingConfirm { return }
-            // TTS playback must not self-interrupt through the energy gate.
-            if speakingNow { return }
-            // Continuous tasks use the dual-channel model: ordinary speech is
-            // steering on the next round, never a cancellation trigger.
-            if let task = activeTask, task.mode == .continuous { return }
-            guard activeTask != nil else { return }
-            await log("检测到人声打断", .warning)
-            await abortCurrentTask(
-                nextState: .listening,
-                statusMessage: "已打断，请继续说…",
-                clearTranscripts: true,
-                stopReason: .voiceInterruption
-            )
+            // Voice-Light reversible ducking while speaking: volume was already
+            // lowered to 15% by the voice engine; schedule auto-restore in case
+            // it was just ambient noise or a short backchannel.
+            if speakingNow {
+                await voice.setPlaybackDucking(true)
+                scheduleDuckingAutoRestore(afterMilliseconds: 1_600)
+                return
+            }
+            guard let task = activeTask else { return }
+            // Dynamic smart interruption:
+            // - Single tasks OR continuous tasks that are struggling/retrying
+            //   (failures or no-change loops) abort immediately when you speak.
+            // - Healthy continuous loops (e.g. playing 2048) soft-pause action
+            //   dispatch immediately while listening, then either stop, steer,
+            //   or switch to a new command once your sentence finishes.
+            if task.mode == .single || task.consecutiveFailures >= 1 || task.consecutiveNoChange >= 1 {
+                await log("检测到人声打断（立即中止当前执行）", .warning)
+                await abortCurrentTask(
+                    nextState: .listening,
+                    statusMessage: "已打断，请继续说…",
+                    clearTranscripts: true,
+                    stopReason: .voiceInterruption
+                )
+            } else if !softPausedForSpeech {
+                softPausedForSpeech = true
+                scheduleSoftPauseAutoResume(afterMilliseconds: 4_000)
+                hud.statusMessage = "正在听你说话（已暂停操作）…"
+                await log("检测到人声，持续任务已软暂停等待指令", .info)
+                await publishHUD()
+            }
 
         case .vadSilence:
             lastVadSilenceAt = ContinuousClock.now
+            if softPausedForSpeech {
+                scheduleSoftPauseAutoResume(afterMilliseconds: 1_800)
+            }
 
         case .audioLevel(let level):
             await overlay.updateAudioLevel(level)
@@ -452,6 +595,25 @@ public actor OrchestratorActor {
             if state == .waitingConfirm {
                 await publishHUD()
                 return
+            }
+            if speakingNow {
+                if VoiceBackchannelMatcher.isBackchannel(text) {
+                    cancelDuckingAutoRestore()
+                    await voice.setPlaybackDucking(false)
+                    await publishHUD()
+                    return
+                }
+                if VoiceStopWordMatcher.matches(text) {
+                    cancelDuckingAutoRestore()
+                    await voice.stopSpeaking()
+                    hud.isSpeaking = false
+                    if activeTask != nil {
+                        await stopActiveTaskByVoice()
+                    } else {
+                        await publishHUD()
+                    }
+                    return
+                }
             }
             if activeTask == nil, state == .paused || state == .idle {
                 state = .listening
@@ -485,11 +647,16 @@ public actor OrchestratorActor {
             await publishHUD()
 
         case .finalTranscript(let text):
+            softPauseAutoResumeTask?.cancel()
+            softPauseAutoResumeTask = nil
+            cancelDuckingAutoRestore()
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let t1Ms = consumeT1Latency()
             hud.partialTranscript = ""
             latestPartialText = ""
             guard !trimmed.isEmpty else {
+                if speakingNow { await voice.setPlaybackDucking(false) }
+                resumeSoftPause()
                 await publishHUD()
                 return
             }
@@ -522,9 +689,12 @@ public actor OrchestratorActor {
             }
 
             if speakingNow {
-                // A deliberate command must not be swallowed just because the
-                // previous answer is still being spoken. Energy barge-in stays
-                // disabled during TTS; only explicit, non-echo commands pass.
+                if VoiceBackchannelMatcher.isBackchannel(trimmed) {
+                    hud.finalTranscript = previousFinalTranscript
+                    await voice.setPlaybackDucking(false)
+                    await publishHUD()
+                    return
+                }
                 let steeringMode = await voiceSteeringModeProvider()
                 let looksLikeCommand = LocalFastPathRouter.isPotentialLocalCommand(trimmed)
                     || SpeculationPolicy.isActionable(trimmed)
@@ -532,6 +702,7 @@ public actor OrchestratorActor {
                 let echo = isLikelyAssistantEcho(trimmed)
                 if !looksLikeCommand || echo {
                     if echo { hud.finalTranscript = previousFinalTranscript }
+                    await voice.setPlaybackDucking(false)
                     await publishHUD()
                     return
                 }
@@ -562,16 +733,38 @@ public actor OrchestratorActor {
 
             if let task = activeTask {
                 if task.mode == .continuous {
-                    let mode = await voiceSteeringModeProvider()
-                    if let steering = VoiceSteeringPolicy.cleanedSteering(from: trimmed, mode: mode) {
+                    // If the continuous task is already failing/stalled, any
+                    // new user utterance immediately replaces it.
+                    if task.consecutiveFailures >= 1 || task.consecutiveNoChange >= 1 {
+                        resumeSoftPause()
+                        rememberUserTurn(trimmed)
+                        await startGeneration(intent: trimmed, speculative: false, t1Ms: t1Ms)
+                        return
+                    }
+                    let steeringMode = await voiceSteeringModeProvider()
+                    if let steering = VoiceSteeringPolicy.cleanedSteering(from: trimmed, mode: steeringMode),
+                       steering.count <= 12
+                    {
                         rememberUserTurn(steering)
                         if var updated = activeTask, updated.id == task.id {
                             updated.steering.append(steering)
                             activeTask = updated
                         }
+                        resumeSoftPause()
                         hud.statusMessage = "已收到改向指令，下一轮生效：\(String(steering.prefix(36)))"
                         await log("持续任务改向：\(steering)", .info)
+                        await publishHUD()
+                        return
                     }
+                    // Substantive new command overrides the running continuous task.
+                    if SpeculationPolicy.isActionable(trimmed) || LocalFastPathRouter.isPotentialLocalCommand(trimmed) {
+                        resumeSoftPause()
+                        rememberUserTurn(trimmed)
+                        await startGeneration(intent: trimmed, speculative: false, t1Ms: t1Ms)
+                        return
+                    }
+                    // Ambient chatter / non-command: resume the soft-paused loop.
+                    resumeSoftPause()
                     await publishHUD()
                     return
                 }
@@ -591,6 +784,7 @@ public actor OrchestratorActor {
                             await telemetry.markT1(t1Ms, for: recordID)
                         }
                         rememberUserTurn(trimmed)
+                        commitSpeculativeTask(id: task.id)
                         await setBargeInArmed(true)
                         await publishHUD()
                         return
@@ -819,6 +1013,7 @@ public actor OrchestratorActor {
     private func startGeneration(intent: String, speculative: Bool, t1Ms: Double?) async {
         let newID = UUID()
         generationID = newID
+        rejectAllSpeculativeWaiters()
         generationTask?.cancel()
         generationTask = nil
         if let deepSeek = brain as? DeepSeekStreamBrain {
@@ -834,6 +1029,11 @@ public actor OrchestratorActor {
         await resolveConfirmation(false)
         await executor.cancelAll()
         await setBargeInArmed(!speculative)
+        let userStrokes = await overlay.userInkSnapshot()
+        if await overlay.isAnnotationModeEnabled() {
+            await overlay.setAnnotationMode(false)
+            await emergencyMonitor?.setAnnotating(false)
+        }
         await overlay.clearTransient()
 
         let mode = speculative ? .single : TaskIntentPolicy.mode(for: intent)
@@ -869,7 +1069,12 @@ public actor OrchestratorActor {
         await log(speculative ? "抢跑推理：\(intent)" : "开始处理（\(modeLabel)）：\(intent)", .info)
 
         generationTask = Task { [weak self] in
-            await self?.runTask(intent: intent, id: newID, t1Ms: t1Ms)
+            await self?.runTask(
+                intent: intent,
+                id: newID,
+                t1Ms: t1Ms,
+                initialUserAnnotations: userStrokes
+            )
         }
     }
 
@@ -881,6 +1086,9 @@ public actor OrchestratorActor {
     ) async {
         let task = activeTask
         generationID = UUID()
+        rejectAllSpeculativeWaiters()
+        cancelDuckingAutoRestore()
+        resumeSoftPause()
         generationTask?.cancel()
         generationTask = nil
         if let deepSeek = brain as? DeepSeekStreamBrain {
@@ -944,7 +1152,12 @@ public actor OrchestratorActor {
         }
     }
 
-    private func runTask(intent: String, id: UUID, t1Ms: Double?) async {
+    private func runTask(
+        intent: String,
+        id: UUID,
+        t1Ms: Double?,
+        initialUserAnnotations: [OverlayInkStroke] = []
+    ) async {
         guard var task = activeTask, task.id == id else { return }
         let metadata = await brainMetadataProvider()
         let recordID = await telemetry.begin(
@@ -965,10 +1178,12 @@ public actor OrchestratorActor {
         var finalMessage = ""
         var failureMessage: String?
         var previousPerception: PerceptionPayload?
-        var forceScreenshot = false
+        var forceScreenshot = !initialUserAnnotations.isEmpty
+        var pendingUserAnnotations = initialUserAnnotations
         var firstActionAt: ContinuousClock.Instant?
 
         while true {
+            await waitIfSoftPaused(taskID: id)
             if Task.isCancelled || generationID != id {
                 await telemetry.complete(id: recordID, outcome: "已取消")
                 return
@@ -991,27 +1206,47 @@ public actor OrchestratorActor {
             let stepStart = ContinuousClock.now
 
             // 1. Perception: complete controls, diff highlight, and (for visual
-            // contexts) a marked screenshot with OCR targets.
+            // contexts or user ink annotations) a marked screenshot.
             let captureStart = ContinuousClock.now
+            let currentUserAnnotations = pendingUserAnnotations
+            pendingUserAnnotations = []
             let perception: PerceptionPayload
-            do {
-                perception = try await perceptionEngine.capture(
-                    PerceptionRequest(
-                        forceScreenshot: forceScreenshot,
-                        consecutiveNoChange: task.consecutiveNoChange
+            if task.stepCount == 1,
+               !task.speculativeStart,
+               currentUserAnnotations.isEmpty,
+               !forceScreenshot,
+               let cached = recentSpeculativePerception,
+               Date().timeIntervalSince(cached.capturedAt) < 1.2
+            {
+                perception = cached.payload
+                recentSpeculativePerception = nil
+            } else {
+                do {
+                    perception = try await perceptionEngine.capture(
+                        PerceptionRequest(
+                            forceScreenshot: forceScreenshot || !currentUserAnnotations.isEmpty,
+                            consecutiveNoChange: task.consecutiveNoChange,
+                            userAnnotationStrokes: currentUserAnnotations
+                        )
                     )
-                )
-            } catch is CancellationError {
-                if generationID == id {
+                    if task.speculativeStart, task.stepCount == 1, perception.status == .ok {
+                        recentSpeculativePerception = (Date(), perception)
+                    }
+                    if !currentUserAnnotations.isEmpty {
+                        await overlay.clearInk(userOnly: true)
+                    }
+                } catch is CancellationError {
+                    if generationID == id {
+                        finalReason = .visionError
+                        finalMessage = "感知被中断"
+                    }
+                    break
+                } catch {
                     finalReason = .visionError
-                    finalMessage = "感知被中断"
+                    finalMessage = "视觉/感知失败：\(error.localizedDescription)"
+                    failureMessage = error.localizedDescription
+                    break
                 }
-                break
-            } catch {
-                finalReason = .visionError
-                finalMessage = "视觉/感知失败：\(error.localizedDescription)"
-                failureMessage = error.localizedDescription
-                break
             }
             forceScreenshot = false
             if Task.isCancelled || generationID != id {
@@ -1019,6 +1254,9 @@ public actor OrchestratorActor {
                 return
             }
             await telemetry.markT2(elapsedMilliseconds(since: captureStart), for: recordID)
+            if let timings = perception.timings {
+                await telemetry.markPerceptionBreakdown(timings, for: recordID)
+            }
 
             // 2. Verify the previous batch after animation stabilization.
             var verifiedChanged = false
@@ -1209,6 +1447,24 @@ public actor OrchestratorActor {
                                 ["action": action.shortDescription, "goal": task.goal]
                             )
                         } else {
+                            let requiresCommitGate: Bool
+                            if case .speak = action {
+                                requiresCommitGate = true
+                            } else {
+                                requiresCommitGate = action.isSideEffecting
+                            }
+                            if requiresCommitGate {
+                                let committed = await waitForSpeculativeCommitIfNeeded(taskID: id)
+                                guard committed, !Task.isCancelled, generationID == id else {
+                                    throw CancellationError()
+                                }
+                            }
+                            if action.isSideEffecting {
+                                await waitIfSoftPaused(taskID: id)
+                                if Task.isCancelled || generationID != id {
+                                    throw CancellationError()
+                                }
+                            }
                             let identityBefore = action.isSideEffecting ? await currentDesktopIdentity() : nil
                             do {
                                 result = try await handleAction(
@@ -1233,6 +1489,7 @@ public actor OrchestratorActor {
                                 // mutating action before any queued action or
                                 // the next perception round.
                                 try? await Task.sleep(for: .milliseconds(200))
+                                await telemetry.addSleepTime(200, for: recordID)
                                 if Task.isCancelled || generationID != id {
                                     throw CancellationError()
                                 }
@@ -1346,6 +1603,7 @@ public actor OrchestratorActor {
             // 3. Animation stabilization, then verification at the top of the
             // next loop iteration.
             try? await Task.sleep(for: .milliseconds(250))
+            await telemetry.addSleepTime(250, for: recordID)
             if Task.isCancelled || generationID != id {
                 await telemetry.complete(id: recordID, outcome: "已取消")
                 return
@@ -1554,6 +1812,99 @@ public actor OrchestratorActor {
             await overlay.showHint(at: frame, label: label, persistent: false)
             return ActionHandlingResult(outcome: "已在屏幕标注「\(label)」", success: true)
 
+        case .drawCircle(let id, let x, let y, let width, let height, let color, let label):
+            let targetRect: CGRect
+            if let id, let node = perception.nodeMap[id],
+               node.frame.width > 0, node.frame.height > 0
+            {
+                targetRect = node.frame
+            } else if let x, let y {
+                let center = resolveOverlayPoint(x: x, y: y, perception: perception)
+                let w = CGFloat(width ?? 88)
+                let h = CGFloat(height ?? 48)
+                targetRect = CGRect(x: center.x - w * 0.5, y: center.y - h * 0.5, width: w, height: h)
+            } else {
+                targetRect = windowRect(perception)
+            }
+            let pts = OverlayInkEngine.handDrawnCirclePoints(around: targetRect, padding: 8)
+            let stroke = OverlayInkStroke(
+                points: pts,
+                color: OverlayInkColor.parse(color),
+                lineWidth: 4.0,
+                style: .pen,
+                label: label,
+                labelAnchor: CGPoint(x: targetRect.midX, y: max(22, targetRect.minY - 22)),
+                duration: 5.5,
+                isUserAuthored: false
+            )
+            await overlay.addInkStrokes([stroke])
+            return ActionHandlingResult(outcome: "已在屏幕圈出目标", success: true)
+
+        case .drawArrow(let fx, let fy, let tx, let ty, let color, let label):
+            let start = resolveOverlayPoint(x: fx, y: fy, perception: perception)
+            let end = resolveOverlayPoint(x: tx, y: ty, perception: perception)
+            let inkColor = OverlayInkColor.parse(color)
+            let sets = OverlayInkEngine.arrowStrokePointSets(from: start, to: end)
+            let strokes = sets.enumerated().map { index, pts in
+                OverlayInkStroke(
+                    points: pts,
+                    color: inkColor,
+                    lineWidth: 4.0,
+                    style: .pen,
+                    label: index == 0 ? label : nil,
+                    labelAnchor: index == 0 ? CGPoint(x: start.x, y: max(22, start.y - 20)) : nil,
+                    duration: 5.5,
+                    isUserAuthored: false
+                )
+            }
+            await overlay.addInkStrokes(strokes)
+            return ActionHandlingResult(outcome: "已在屏幕绘制指示箭头", success: true)
+
+        case .drawShape(let shape, let x, let y, let size, let color, let label):
+            let center = resolveOverlayPoint(x: x, y: y, perception: perception)
+            let dim = CGFloat(max(36, min(420, size ?? 120)))
+            let inkColor = OverlayInkColor.parse(color)
+            let sets = OverlayInkEngine.shapeStrokePointSets(
+                shape: shape,
+                center: center,
+                size: CGSize(width: dim, height: dim)
+            )
+            let strokes = sets.enumerated().map { index, pts in
+                OverlayInkStroke(
+                    points: pts,
+                    color: inkColor,
+                    lineWidth: 4.5,
+                    style: .pen,
+                    label: index == 0 ? label : nil,
+                    labelAnchor: index == 0 ? CGPoint(x: center.x, y: max(22, center.y - dim * 0.5 - 20)) : nil,
+                    duration: 5.5,
+                    isUserAuthored: false
+                )
+            }
+            await overlay.addInkStrokes(strokes)
+            return ActionHandlingResult(outcome: "已在屏幕绘制图形「\(shape)」", success: true)
+
+        case .drawStroke(let points, let color, let width, let label):
+            let resolved = resolveOverlayPoints(points, perception: perception)
+            guard resolved.count >= 2 else {
+                return ActionHandlingResult(outcome: "笔迹点数不足", success: false)
+            }
+            let stroke = OverlayInkStroke(
+                points: resolved,
+                color: OverlayInkColor.parse(color),
+                lineWidth: CGFloat(max(2.0, min(18.0, width ?? 4.0))),
+                style: .pen,
+                label: label,
+                duration: 5.5,
+                isUserAuthored: false
+            )
+            await overlay.addInkStrokes([stroke])
+            return ActionHandlingResult(outcome: "已在屏幕绘制笔迹（\(resolved.count) 点）", success: true)
+
+        case .clearInk:
+            await overlay.clearInk(userOnly: false)
+            return ActionHandlingResult(outcome: "已清空屏幕标注笔迹", success: true)
+
         case .askConfirm(let message):
             let confirmed = await requestUserConfirmation(
                 ConfirmationRequest(message: message, source: .model)
@@ -1603,7 +1954,7 @@ public actor OrchestratorActor {
             )
 
         case .click, .doubleClick, .rightClick, .type, .hotkey, .scroll,
-             .focusApp, .visualClick, .openApp, .openUrl,
+             .dragPath, .focusApp, .visualClick, .openApp, .openUrl,
              .spotlightLaunch, .adjustVolume:
             if mode == .dryRun {
                 return await annotateDryRun(action, perception: perception)
@@ -1679,7 +2030,7 @@ public actor OrchestratorActor {
             nodeMap: perception.nodeMap,
             frontmostBundleID: perception.bundleID.isEmpty ? nil : perception.bundleID,
             frontmostAppName: perception.appName,
-            windowFrame: perception.windowFrame,
+            windowFrame: perception.resolvedCaptureFrame,
             allowBackgroundAX: true,
             bypassSafetyGuard: false
         )
@@ -1693,17 +2044,9 @@ public actor OrchestratorActor {
             context.bypassSafetyGuard = true
         }
 
-        let aimFrame = clickAimFrame(for: action, perception: perception)
-        if let aimFrame {
-            await overlay.showAim(
-                at: aimFrame,
-                label: action.operation.rawValue,
-                duration: 1.2
-            )
-            try await Task.sleep(for: .milliseconds(100))
-            try Task.checkCancellation()
-        }
-
+        // Speed-first Drive/Background execution: fire immediately with zero
+        // pre-click box or artificial sleep, then show a brief Apple-style ripple.
+        let rippleFrame = clickAimFrame(for: action, perception: perception)
         try Task.checkCancellation()
         var outcome = try await executor.execute(action, context: context)
         if case .confirmationRequired(let reason) = outcome {
@@ -1716,8 +2059,8 @@ public actor OrchestratorActor {
         }
         try Task.checkCancellation()
 
-        if let aimFrame {
-            await overlay.showRipple(at: aimFrame)
+        if let rippleFrame {
+            await overlay.showRipple(at: rippleFrame)
         }
 
         switch outcome {
@@ -1761,14 +2104,76 @@ public actor OrchestratorActor {
         case .scroll:
             frame = windowRect(perception)
             label = "仅标注：滚动页面"
+        case .dragPath(let points, _):
+            let resolved = resolveOverlayPoints(points, perception: perception)
+            if resolved.count >= 2 {
+                let preview = OverlayInkStroke(
+                    points: resolved,
+                    color: .red,
+                    lineWidth: 4.0,
+                    style: .pen,
+                    label: "仅标注：拖拽路径",
+                    duration: 5.0,
+                    isUserAuthored: false
+                )
+                await overlay.addInkStrokes([preview])
+            }
+            await log("Dry-run 标注 \(action.shortDescription)", .info)
+            return ActionHandlingResult(outcome: "Dry-run 仅标注拖拽路径", success: true)
         default:
             frame = windowRect(perception)
             label = "仅标注：\(action.shortDescription)"
         }
-        await overlay.showAim(at: frame, label: nil, duration: 0.9)
+        let circlePts = OverlayInkEngine.handDrawnCirclePoints(around: frame, padding: 8)
+        await overlay.addInkStrokes([
+            OverlayInkStroke(
+                points: circlePts,
+                color: .red,
+                lineWidth: 3.6,
+                style: .pen,
+                duration: 4.5,
+                isUserAuthored: false
+            ),
+        ])
         await overlay.showHint(at: frame, label: label, persistent: true)
         await log("Dry-run 标注 \(action.shortDescription)", .info)
         return ActionHandlingResult(outcome: "Dry-run 仅标注", success: true)
+    }
+
+    private func resolveOverlayPoint(
+        x: Double,
+        y: Double,
+        perception: PerceptionPayload
+    ) -> CGPoint {
+        let frame = windowRect(perception)
+        if (0...1).contains(x), (0...1).contains(y), frame.width > 0, frame.height > 0 {
+            return CGPoint(
+                x: frame.minX + CGFloat(x) * frame.width,
+                y: frame.minY + CGFloat(y) * frame.height
+            )
+        }
+        return CGPoint(x: x, y: y)
+    }
+
+    private func resolveOverlayPoints(
+        _ points: [ActionPoint],
+        perception: PerceptionPayload
+    ) -> [CGPoint] {
+        let allNormalized = points.allSatisfy {
+            $0.x.isFinite && $0.y.isFinite && (0...1).contains($0.x) && (0...1).contains($0.y)
+        }
+        let frame = windowRect(perception)
+        if allNormalized, frame.width > 0, frame.height > 0 {
+            return points.map {
+                CGPoint(
+                    x: frame.minX + CGFloat($0.x) * frame.width,
+                    y: frame.minY + CGFloat($0.y) * frame.height
+                )
+            }
+        }
+        return points
+            .filter { $0.x.isFinite && $0.y.isFinite }
+            .map { CGPoint(x: $0.x, y: $0.y) }
     }
 
     private func clickAimFrame(
@@ -1790,7 +2195,7 @@ public actor OrchestratorActor {
             guard let x, let y else { return nil }
             return CGRect(x: x - 22, y: y - 22, width: 44, height: 44)
         case .visualClick(let x, let y):
-            let frame = perception.windowFrame
+            let frame = perception.resolvedCaptureFrame
             guard frame.width > 0, frame.height > 0 else { return nil }
             let point = CGPoint(
                 x: frame.minX + CGFloat(x) * frame.width,
@@ -1815,7 +2220,8 @@ public actor OrchestratorActor {
             return node.frame
         }
         if let x, let y, x.isFinite, y.isFinite {
-            return CGRect(x: x - 22, y: y - 22, width: 44, height: 44)
+            let point = resolveOverlayPoint(x: x, y: y, perception: perception)
+            return CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
         }
         if fallbackToWindow {
             return windowRect(perception)
@@ -1824,8 +2230,9 @@ public actor OrchestratorActor {
     }
 
     private func windowRect(_ perception: PerceptionPayload) -> CGRect {
-        if perception.windowFrame.width > 0, perception.windowFrame.height > 0 {
-            return perception.windowFrame
+        let frame = perception.resolvedCaptureFrame
+        if frame.width > 0, frame.height > 0 {
+            return frame
         }
         let union = perception.nodeMap.values.reduce(CGRect.null) { $0.union($1.frame) }
         if !union.isNull, union.width > 0, union.height > 0 {
@@ -1962,6 +2369,90 @@ public actor OrchestratorActor {
         let seconds = Double(duration.components.seconds)
         let attoseconds = Double(duration.components.attoseconds) / 1_000_000_000_000_000_000
         return (seconds + attoseconds) * 1000
+    }
+
+    private func waitIfSoftPaused(taskID: UUID) async {
+        while softPausedForSpeech && generationID == taskID && !Task.isCancelled {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                if !softPausedForSpeech || generationID != taskID || Task.isCancelled {
+                    continuation.resume()
+                    return
+                }
+                softPauseWaiters.append(continuation)
+            }
+        }
+    }
+
+    private func resumeSoftPause() {
+        softPauseAutoResumeTask?.cancel()
+        softPauseAutoResumeTask = nil
+        softPausedForSpeech = false
+        let waiters = softPauseWaiters
+        softPauseWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    private func scheduleSoftPauseAutoResume(afterMilliseconds ms: Int) {
+        softPauseAutoResumeTask?.cancel()
+        softPauseAutoResumeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(ms))
+            guard !Task.isCancelled else { return }
+            await self?.resumeSoftPause()
+        }
+    }
+
+    private func scheduleDuckingAutoRestore(afterMilliseconds ms: Int) {
+        duckingRestoreTask?.cancel()
+        duckingRestoreTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(ms))
+            guard !Task.isCancelled, let self else { return }
+            await self.voice.setPlaybackDucking(false)
+        }
+    }
+
+    private func cancelDuckingAutoRestore() {
+        duckingRestoreTask?.cancel()
+        duckingRestoreTask = nil
+    }
+
+    private func waitForSpeculativeCommitIfNeeded(taskID: UUID) async -> Bool {
+        guard let task = activeTask, task.id == taskID else { return false }
+        if !task.speculativeStart || speculativeCommittedIDs.contains(taskID) {
+            return true
+        }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            guard let latest = activeTask, latest.id == taskID, !Task.isCancelled else {
+                continuation.resume(returning: false)
+                return
+            }
+            if !latest.speculativeStart || speculativeCommittedIDs.contains(taskID) {
+                continuation.resume(returning: true)
+                return
+            }
+            speculativeCommitWaiters[taskID, default: []].append(continuation)
+        }
+    }
+
+    private func commitSpeculativeTask(id: UUID) {
+        speculativeCommittedIDs.insert(id)
+        if let waiters = speculativeCommitWaiters.removeValue(forKey: id) {
+            for waiter in waiters {
+                waiter.resume(returning: true)
+            }
+        }
+    }
+
+    private func rejectAllSpeculativeWaiters() {
+        let all = speculativeCommitWaiters
+        speculativeCommitWaiters.removeAll()
+        speculativeCommittedIDs.removeAll()
+        for (_, waiters) in all {
+            for waiter in waiters {
+                waiter.resume(returning: false)
+            }
+        }
     }
 
     private func publishHUD() async {

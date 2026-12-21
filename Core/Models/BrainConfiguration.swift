@@ -33,8 +33,8 @@ public enum ProviderPreset: String, Codable, Sendable, CaseIterable, Identifiabl
 
     public var defaultModelID: String {
         switch self {
-        case .deepSeekOfficial: return "deepseek-v4.1-flash-1214"
-        case .openRouter: return "deepseek/deepseek-v4.1-flash-1214"
+        case .deepSeekOfficial: return "deepseek-flash"
+        case .openRouter: return "deepseek/deepseek-flash"
         case .custom: return "qwen2.5:7b"
         }
     }
@@ -177,6 +177,114 @@ public enum CaptionPosition: String, Codable, Sendable, CaseIterable, Identifiab
         case .bottom: return "屏幕底部居中"
         }
     }
+}
+
+/// Controls how the Dynamic Island moves across multiple connected displays.
+public enum IslandDisplayMode: String, Codable, Sendable, CaseIterable, Identifiable {
+    case followClick
+    case manualPin
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .followClick: return "跟随点击屏幕"
+        case .manualPin: return "手动拖拽固定"
+        }
+    }
+
+    public var hint: String {
+        switch self {
+        case .followClick:
+            return "鼠标点击哪个屏幕的窗口，灵动岛就自动停靠到该屏幕顶部；同时支持随时拖拽切换（拖拽后短暂暂停自动跟随，避免冲突）。"
+        case .manualPin:
+            return "灵动岛固定停靠在你拖拽放置的屏幕顶部，点击其他屏幕时不会自动跳转。"
+        }
+    }
+}
+
+/// Speech synthesis backend for AI voice replies.
+public enum TTSEngineKind: String, Codable, Sendable, CaseIterable, Identifiable {
+    case kokoro
+    case system
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .kokoro: return "Kokoro 离线音色"
+        case .system: return "macOS 系统 / Siri 语音"
+        }
+    }
+
+    public var hint: String {
+        switch self {
+        case .kokoro:
+            return "端侧神经语音合成，支持多款中文男女音色，离线响应快。"
+        case .system:
+            return "调用本机 macOS 系统增强版与 Siri 语音，中英混读更自然（可在「系统设置 → 辅助功能 → 朗读内容」下载更多增强声音）。"
+        }
+    }
+}
+
+/// Curated Mandarin voice packs supported by FluidAudio's Kokoro v1.1-zh (`ANE-zh/voices/`) bundle.
+public enum KokoroVoicePreset: String, Codable, Sendable, CaseIterable, Identifiable {
+    case zf001 = "zf_001"
+    case zf002 = "zf_002"
+    case zf003 = "zf_003"
+    case zf004 = "zf_004"
+    case zf005 = "zf_005"
+    case zm009 = "zm_009"
+    case zm010 = "zm_010"
+    case zm011 = "zm_011"
+    case zm012 = "zm_012"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .zf001: return "女声 1 · 默认（清澈自然 · zf_001）"
+        case .zf002: return "女声 2（温柔知性 · zf_002）"
+        case .zf003: return "女声 3（干练播音 · zf_003）"
+        case .zf004: return "女声 4（活泼轻快 · zf_004）"
+        case .zf005: return "女声 5（沉稳柔和 · zf_005）"
+        case .zm009: return "男声 1（沉稳磁性 · zm_009）"
+        case .zm010: return "男声 2（清爽青年 · zm_010）"
+        case .zm011: return "男声 3（新闻播报 · zm_011）"
+        case .zm012: return "男声 4（温和叙事 · zm_012）"
+        }
+    }
+
+    public static func sanitized(_ raw: String?) -> String {
+        guard let raw, let preset = KokoroVoicePreset(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return KokoroVoicePreset.zf001.rawValue
+        }
+        return preset.rawValue
+    }
+}
+
+public struct TTSPreferences: Sendable, Equatable {
+    public var enabled: Bool
+    public var engine: TTSEngineKind
+    public var kokoroVoiceID: String
+    public var systemVoiceIdentifier: String
+    public var speechRate: Double
+
+    public init(
+        enabled: Bool = false,
+        engine: TTSEngineKind = .kokoro,
+        kokoroVoiceID: String = KokoroVoicePreset.zf001.rawValue,
+        systemVoiceIdentifier: String = "",
+        speechRate: Double = 1.08
+    ) {
+        self.enabled = enabled
+        self.engine = engine
+        self.kokoroVoiceID = KokoroVoicePreset.sanitized(kokoroVoiceID)
+        self.systemVoiceIdentifier = systemVoiceIdentifier
+        self.speechRate = speechRate
+    }
+
+    public static let `default` = TTSPreferences()
 }
 
 public enum BrainConfigurationError: Error, LocalizedError, Equatable, Sendable {

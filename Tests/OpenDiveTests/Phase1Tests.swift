@@ -10,7 +10,7 @@ func runPhase1Tests(reporter: TestReporter) async {
         )
         try TestReporter.expectEqual(
             ProviderPreset.deepSeekOfficial.defaultModelID,
-            "deepseek-v4.1-flash-1214"
+            "deepseek-flash"
         )
         try TestReporter.expectEqual(
             ProviderPreset.openRouter.defaultBaseURL,
@@ -26,7 +26,7 @@ func runPhase1Tests(reporter: TestReporter) async {
             _ = try BrainConfiguration(
                 preset: .deepSeekOfficial,
                 baseURL: "https://api.deepseek.com/v1",
-                modelID: "deepseek-v4.1-flash-1214",
+                modelID: "deepseek-flash",
                 apiKey: nil
             ).validated()
         }
@@ -119,7 +119,7 @@ func runPhase1Tests(reporter: TestReporter) async {
         let missing = await tester.test(configuration: BrainConfiguration(
             preset: .deepSeekOfficial,
             baseURL: "https://api.deepseek.com/v1",
-            modelID: "deepseek-v4.1-flash-1214",
+            modelID: "deepseek-flash",
             apiKey: nil
         ))
         try TestReporter.expect(!missing.success)

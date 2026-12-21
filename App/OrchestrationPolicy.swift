@@ -164,6 +164,11 @@ public enum LocalFastPathRouter {
             "音量", "静音", "大声", "小声", "向下滚", "向上滚", "往下滚", "往上滚",
             "下滚", "上滚", "下一页", "上一页", "翻页", "scroll down", "scroll up",
             "next page", "previous page", "page down", "page up", "volume", "mute", "unmute",
+            "新建标签", "新标签", "关闭标签", "关掉标签", "下一个标签", "下个标签",
+            "上一个标签", "上个标签", "刷新页面", "刷新一下", "返回上一页", "后退", "前进",
+            "放大页面", "缩小页面", "恢复默认大小", "重置缩放",
+            "new tab", "close tab", "next tab", "previous tab", "reload", "refresh",
+            "go back", "go forward", "zoom in", "zoom out", "reset zoom",
         ]
         return cues.contains { trimmed.contains($0) }
     }
@@ -172,6 +177,56 @@ public enum LocalFastPathRouter {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let lower = trimmed.lowercased()
+        let cleaned = lower.trimmingCharacters(in: CharacterSet(charactersIn: " ，,。.!！?？"))
+
+        // Instant zero-LLM desktop & browser shortcuts (guarded against multi-step tasks).
+        if !TaskComplexityPolicy.requiresMultiStep(trimmed) {
+            if ["新建标签页", "新标签页", "开个新标签页", "打开新标签页", "new tab"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "t"])], reply: "已新建标签页")
+            }
+            if ["关闭标签页", "关掉标签页", "关闭当前标签页", "关掉这个标签页", "close tab"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "w"])], reply: "已关闭当前标签页")
+            }
+            if ["下一个标签页", "下个标签页", "下个标签", "切到下一个标签页", "next tab"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["ctrl", "tab"])], reply: "已切到下一个标签页")
+            }
+            if ["上一个标签页", "上个标签页", "上个标签", "切到上一个标签页", "previous tab", "prev tab"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["ctrl", "shift", "tab"])], reply: "已切到上一个标签页")
+            }
+            if ["刷新", "刷新页面", "刷新一下", "重新加载", "reload", "refresh"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "r"])], reply: "已刷新页面")
+            }
+            if ["返回上一页", "后退", "后退一页", "go back", "back"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "["])], reply: "已返回上一页")
+            }
+            if ["前进", "前进一页", "go forward", "forward"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "]"])], reply: "已前进一页")
+            }
+            if ["放大", "放大页面", "放大一点", "zoom in"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "="])], reply: "已放大页面")
+            }
+            if ["缩小", "缩小页面", "缩小一点", "zoom out"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "-"])], reply: "已缩小页面")
+            }
+            if ["恢复默认大小", "重置缩放", "恢复缩放", "reset zoom"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "0"])], reply: "已恢复默认缩放")
+            }
+            if ["复制", "复制一下", "copy"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "c"])], reply: "已复制")
+            }
+            if ["粘贴", "粘贴一下", "paste"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "v"])], reply: "已粘贴")
+            }
+            if ["全选", "select all"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "a"])], reply: "已全选")
+            }
+            if ["撤销", "撤回", "undo"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "z"])], reply: "已撤销")
+            }
+            if ["保存", "保存一下", "save"].contains(cleaned) {
+                return LocalFastPlan(actions: [.hotkey(keys: ["cmd", "s"])], reply: "已保存")
+            }
+        }
 
         for prefix in appPrefixes {
             let marker = prefix.lowercased()
@@ -295,19 +350,52 @@ public enum LocalFastPathRouter {
     }
 }
 
-/// Hard-stop channel for continuous tasks: only unambiguous stop utterances
-/// are accepted. This is matched before the steering classifier.
+/// Hard-stop channel for continuous and single tasks: matches unambiguous stop
+/// words as well as natural Chinese/English conversational stop & correction
+/// phrases (while guarding against negations like "不要停" / "别停").
 public enum VoiceStopWordMatcher {
     private static let exactWords: Set<String> = [
         "停", "停止", "停下", "停一下", "停下来", "暂停", "暂停一下",
-        "停吧", "停止吧", "停下吧", "够了", "不要动", "别动了",
+        "停吧", "停止吧", "停下吧", "够了", "不要动", "别动了", "别动",
+        "别点了", "不要点了", "别再点了", "别弄了", "别试了", "算了", "不用了",
+        "等一下", "等等", "先停", "先停一下", "先等一下", "不对", "错了", "点错了",
+        "停停", "停停停", "取消",
         "stop", "stopnow", "pause", "pausenow", "abort", "halt",
+        "wait", "holdon", "cancel", "nevermind", "stopclicking",
+    ]
+
+    private static let negationGuards: [String] = [
+        "不要停", "别停", "不停", "不用停", "别取消", "不要取消",
+        "dontstop", "donotstop",
+    ]
+
+    private static let phraseCues: [String] = [
+        "别点了", "不要点了", "别再点了", "先停一下", "先停", "停下来", "停一下",
+        "等一下", "先等一下", "算了吧", "不用了", "别弄了", "别试了", "别动了",
+        "不要动", "停止执行", "停止操作", "点错了", "不对不对",
+        "stopclicking", "stopdoing", "holdon", "waitasecond", "nevermind", "cancelthat",
     ]
 
     public static func matches(_ text: String) -> Bool {
         let normalized = SpeculationPolicy.normalize(text)
         guard !normalized.isEmpty else { return false }
-        return exactWords.contains(normalized)
+        if negationGuards.contains(where: { normalized.contains($0) }) {
+            return false
+        }
+        if exactWords.contains(normalized) {
+            return true
+        }
+        // Match short conversational stop phrases (e.g. "喂先停一下", "算了别点了"),
+        // without swallowing compound correction commands like "停一下，点右边那个".
+        let isPureStopLength = normalized.allSatisfy(\.isASCII)
+            ? normalized.count <= 14
+            : normalized.count <= 7
+        if isPureStopLength,
+           phraseCues.contains(where: { normalized.contains($0) })
+        {
+            return true
+        }
+        return false
     }
 }
 
@@ -398,5 +486,21 @@ public enum VoiceConfirmationMatcher {
             return .cancel
         }
         return .unknown
+    }
+}
+
+/// Distinguishes passive conversational backchannels ("嗯", "哦", "好", "uh huh")
+/// from floor-taking interruptions during Voice-Light reversible ducking.
+public enum VoiceBackchannelMatcher {
+    private static let words: Set<String> = [
+        "嗯", "嗯嗯", "哦", "哦哦", "好", "好的", "好吧", "行", "行吧", "对", "对对",
+        "是的", "收到", "明白", "了解", "知道了", "没事", "继续", "ok", "okay",
+        "yeah", "yep", "uhhuh", "mhm", "right", "gotit",
+    ]
+
+    public static func isBackchannel(_ text: String) -> Bool {
+        let normalized = SpeculationPolicy.normalize(text)
+        guard !normalized.isEmpty else { return false }
+        return words.contains(normalized)
     }
 }

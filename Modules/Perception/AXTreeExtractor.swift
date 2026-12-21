@@ -110,11 +110,44 @@ public final class AXTreeExtractor: AXTreeExtracting {
         let windowFrame = window.frame() ?? .zero
         let windowTitle = firstNonEmpty(window.title(), window.descriptionText(), activeApp.name)
         let root = modalRoot(in: window) ?? window
-        let nodes = traverse(
-            root: root,
-            windowFrame: windowFrame,
-            hasFocusedSecureInput: focusedSecure
+
+        // Discover any open native dropdown menus, popovers, or floating panels
+        // owned by this application (which often live outside `focusedWindow`
+        // or extend beyond `windowFrame`) and traverse them FIRST without
+        // clipping to `windowFrame`.
+        let popupRoots = collectFloatingMenusAndPopups(
+            application: application,
+            mainWindow: window,
+            focusedElement: focusedElement
         )
+        var visited = Set<Element>()
+        var nodes: [AXElementSnapshot] = []
+        for popup in popupRoots {
+            let popupNodes = traverse(
+                root: popup,
+                windowFrame: windowFrame,
+                clipToWindowFrame: false,
+                allowMenuTextFallback: true,
+                visited: &visited,
+                budget: max(0, maxInteractiveNodes - nodes.count),
+                hasFocusedSecureInput: focusedSecure
+            )
+            nodes.append(contentsOf: popupNodes)
+            if nodes.count >= maxInteractiveNodes { break }
+        }
+        if nodes.count < maxInteractiveNodes {
+            let mainNodes = traverse(
+                root: root,
+                windowFrame: windowFrame,
+                clipToWindowFrame: true,
+                allowMenuTextFallback: false,
+                visited: &visited,
+                budget: maxInteractiveNodes - nodes.count,
+                hasFocusedSecureInput: focusedSecure
+            )
+            nodes.append(contentsOf: mainNodes)
+        }
+
         let viewport = windowFrame.width > 0 && windowFrame.height > 0
             ? windowFrame.size
             : CGSize(width: 0, height: 0)
@@ -131,7 +164,65 @@ public final class AXTreeExtractor: AXTreeExtracting {
         )
     }
 
-    // MARK: - Focus scoping
+    // MARK: - Focus scoping & open menus / popovers
+
+    private func collectFloatingMenusAndPopups(
+        application: Element,
+        mainWindow: Element,
+        focusedElement: Element?
+    ) -> [Element] {
+        var popups: [Element] = []
+        var seen = Set<Element>([mainWindow])
+        let popupRoles: Set<String> = ["Menu", "Popover", "Sheet", "Dialog"]
+        let popupSubroles: Set<String> = [
+            "Popover", "Dialog", "SystemDialog", "FloatingWindow", "Sheet", "Unknown",
+        ]
+
+        // 1. Direct application children (native NSMenu / NSPopUpButton menus live here).
+        if let appChildren = application.children(strict: true) {
+            for child in appChildren where !seen.contains(child) {
+                if child.isHidden() ?? false { continue }
+                let role = normalizeRole(child.role() ?? "")
+                if popupRoles.contains(role) {
+                    seen.insert(child)
+                    popups.append(child)
+                }
+            }
+        }
+
+        // 2. Additional visible windows (popovers, floating menus, custom dropdowns).
+        if let windows = application.windows() {
+            for win in windows where !seen.contains(win) {
+                if win.isHidden() ?? false { continue }
+                let frame = win.frame() ?? .zero
+                guard frame.width >= 20, frame.height >= 16 else { continue }
+                let role = normalizeRole(win.role() ?? "")
+                let subrole = normalizeRole(win.subrole() ?? "")
+                let isPopupLike = popupRoles.contains(role)
+                    || popupSubroles.contains(subrole)
+                    || (win.title() ?? "").isEmpty
+                if isPopupLike {
+                    seen.insert(win)
+                    popups.append(win)
+                    if popups.count >= 6 { break }
+                }
+            }
+        }
+
+        // 3. Menu directly attached as child of the currently focused control.
+        if let focusedElement, let children = focusedElement.children(strict: true) {
+            for child in children where !seen.contains(child) {
+                if child.isHidden() ?? false { continue }
+                let role = normalizeRole(child.role() ?? "")
+                if popupRoles.contains(role) {
+                    seen.insert(child)
+                    popups.append(child)
+                }
+            }
+        }
+
+        return popups
+    }
 
     private func modalRoot(in window: Element) -> Element? {
         if let sheets = window.sheets(), let sheet = sheets.first(where: { !($0.isHidden() ?? false) }) {
@@ -171,16 +262,20 @@ public final class AXTreeExtractor: AXTreeExtracting {
     private func traverse(
         root: Element,
         windowFrame: CGRect,
+        clipToWindowFrame: Bool,
+        allowMenuTextFallback: Bool,
+        visited: inout Set<Element>,
+        budget: Int,
         hasFocusedSecureInput: Bool
     ) -> [AXElementSnapshot] {
+        guard budget > 0 else { return [] }
         var snapshots: [AXElementSnapshot] = []
-        var visited = Set<Element>()
         var queue: [(element: Element, depth: Int)] = [(root, 0)]
         var head = 0
 
         while head < queue.count,
               visited.count < maxVisitedElements,
-              snapshots.count < maxInteractiveNodes
+              snapshots.count < budget
         {
             let item = queue[head]
             head += 1
@@ -201,10 +296,13 @@ public final class AXTreeExtractor: AXTreeExtracting {
                 && frame.height >= 1
                 && !frame.isNull
                 && !frame.isInfinite
-            let intersectsViewport = windowFrame.width <= 0 || windowFrame.height <= 0
+            let intersectsViewport = !clipToWindowFrame
+                || windowFrame.width <= 0
+                || windowFrame.height <= 0
                 || frame.intersects(windowFrame)
 
-            if isInteractiveRole(role), validFrame, intersectsViewport {
+            let isMenuRowText = allowMenuTextFallback && (role == "StaticText" || role == "Row" || role == "Cell")
+            if (isInteractiveRole(role) || isMenuRowText), validFrame, intersectsViewport {
                 let isSecure = rawRole == "AXSecureTextField" || role == "SecureTextField"
                 let title = firstNonEmpty(
                     item.element.title(),
@@ -213,20 +311,24 @@ public final class AXTreeExtractor: AXTreeExtracting {
                 )
                 let value = isSecure ? "" : stringValue(item.element.value())
                 let identifier = item.element.identifier() ?? ""
-                let snapshot = AXElementSnapshot(
-                    id: 0,
-                    role: role,
-                    title: title,
-                    value: value,
-                    identifier: identifier,
-                    frame: frame,
-                    isInteractable: true,
-                    isSecure: isSecure,
-                    isEnabled: item.element.isEnabled() ?? true,
-                    element: item.element
-                )
-                snapshots.append(snapshot)
-                if snapshots.count >= maxInteractiveNodes { break }
+                if isMenuRowText && title.isEmpty && value.isEmpty {
+                    // Skip unnamed layout containers inside popups.
+                } else {
+                    let snapshot = AXElementSnapshot(
+                        id: 0,
+                        role: role,
+                        title: title,
+                        value: value,
+                        identifier: identifier,
+                        frame: frame,
+                        isInteractable: true,
+                        isSecure: isSecure,
+                        isEnabled: item.element.isEnabled() ?? true,
+                        element: item.element
+                    )
+                    snapshots.append(snapshot)
+                    if snapshots.count >= budget { break }
+                }
             }
 
             if item.depth < maxDepth,

@@ -138,10 +138,15 @@ public enum BrainPrompt {
             sections.append(lines.joined(separator: "\n"))
         }
 
+        if let annotationSummary = perception.userAnnotationSummary, !annotationSummary.isEmpty {
+            sections.append("[User screen annotation]\n\(annotationSummary)")
+        }
+
         if perception.screenshotJPEG != nil, !perception.privacyBlocked {
             sections.append(
                 "[Screenshot]\nNumbered Set-of-Mark boxes are drawn on the current window. "
                     + "Box numbers equal the #ids in [Visible controls] (cyan = AX, yellow = OCR). "
+                    + "If the user drew ink on screen, those strokes are also composited onto the image. "
                     + "Prefer click(id) for a numbered target, or find(query) for a semantic target. "
                     + "Use visual_click with normalized x/y in 0...1 only on a pure canvas region "
                     + "where there is no AX or OCR target. A screenshot is included only in this latest request."
@@ -158,12 +163,38 @@ public enum BrainPrompt {
         return sections.joined(separator: "\n\n")
     }
 
+    private static let maxPromptControls = 120
+
     private static func visibleControlsText(_ perception: PerceptionPayload) -> String {
         let nodes = perception.interactiveNodes
         guard !nodes.isEmpty else {
             return "(no AX or OCR targets on screen; pure canvas regions may use visual_click with normalized x/y)"
         }
-        return nodes.map { $0.promptLine() }.joined(separator: "\n")
+        let selected: [AXElementSnapshot]
+        if nodes.count <= maxPromptControls {
+            selected = nodes
+        } else {
+            // Prefer labeled controls and OCR targets so dense web pages do not
+            // inflate prompt token count and prefill latency.
+            let labeled = nodes.filter {
+                !$0.displayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !$0.identifier.isEmpty
+                    || $0.role == "OCR"
+            }
+            if labeled.count >= maxPromptControls {
+                selected = Array(labeled.prefix(maxPromptControls))
+            } else {
+                let pickedIDs = Set(labeled.map { $0.id })
+                let extras = nodes.filter { !pickedIDs.contains($0.id) }
+                    .prefix(maxPromptControls - labeled.count)
+                selected = (labeled + extras).sorted { $0.id < $1.id }
+            }
+        }
+        var lines = selected.map { $0.promptLine() }
+        if nodes.count > selected.count {
+            lines.append("... (\(nodes.count - selected.count) unlabeled controls omitted; use find/inspect_screen if needed)")
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -201,22 +232,29 @@ public enum DeepSeekRequestBuilder {
             ["role": "system", "content": systemPrompt],
             ["role": "user", "content": userContent],
         ]
+        let reasoningMode = reasoningModeOverride ?? configuration.reasoningMode
         var body: [String: Any] = [
             "model": configuration.modelID,
             "messages": messages,
             "stream": true,
             "temperature": 0,
-            "max_tokens": 1024,
+            "max_tokens": reasoningMode == .fast ? 384 : 768,
         ]
         if configuration.preset != .custom {
             body["stream_options"] = ["include_usage": true]
         }
-        let reasoningMode = reasoningModeOverride ?? configuration.reasoningMode
         switch configuration.preset {
         case .deepSeekOfficial:
-            body["thinking"] = ["type": reasoningMode == .fast ? "disabled" : "enabled"]
+            if reasoningMode == .fast {
+                body["thinking"] = ["type": "disabled"]
+            } else {
+                // Explicit low effort prevents DeepSeek Flash from defaulting to
+                // high-effort multi-second reasoning chains on desktop steps.
+                body["thinking"] = ["type": "enabled"]
+                body["reasoning_effort"] = "low"
+            }
         case .openRouter, .custom:
-            body["reasoning_effort"] = reasoningMode == .fast ? "low" : "high"
+            body["reasoning_effort"] = reasoningMode == .fast ? "none" : "low"
         }
         do {
             return try JSONSerialization.data(withJSONObject: body)

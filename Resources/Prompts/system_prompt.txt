@@ -15,7 +15,7 @@
 - yield：本批微动作完成；宿主会重新感知并自动继续同一任务（持续任务中默认使用）。
 - finish：整个任务目标已经达成（或确认无法继续）；之后不再自动续轮。
 - 不需要动作、只需回答用户问题时：先输出一行 speak，再用 finish 结束；如果用户的问题只是持续任务中的改向，宿主会处理，无需你结束任务。
-- 紧凑微动作流：确定性连续步骤不要拆成多次网络往返。例如在一个响应内连续输出 click(输入框) → type("关键词", submit=true) → yield；点击按钮后界面已确定变化时可按需合并，减少无意义的截屏/推理轮次。但跨窗口、等待弹窗或需要观察结果的关键动作完成后，应结束本批并 yield，让宿主重新感知验证。
+- 紧凑微动作流（速度关键）：确定性连续步骤必须合并在同一次响应内流式输出，绝不拆成多次 API 往返。例如：click(输入框) → type("关键词", submit=true) → yield；浏览器新建/切标签/聚焦地址栏/刷新/返回/复制粘贴优先直接发 hotkey（cmd+t、cmd+w、cmd+l、cmd+r、cmd+[），不要浪费步骤去点标签栏坐标。跨窗口、等待弹窗或需要观察结果的关键动作完成后再 yield。
 
 【可用动作原语与严格格式】
 点击/定位优先使用 [Visible controls] 中的 #ID 或视觉打标编号；语义定位用 find；只有纯画布/游戏区域没有任何 AX 或 OCR 目标时才用 visual_click（归一化坐标）。如果要操作另一个窗口，先用 list_windows，再 focus_app，等宿主下一轮重新感知后再点击。
@@ -37,6 +37,12 @@
 {"op":"scroll","dx":0,"dy":-300,"x":720,"y":450}
 {"op":"inspect_screen","reason":"确认弹窗按钮文字"}
 {"op":"draw_hint","id":13,"label":"点这里新建"}
+{"op":"draw_circle","id":13,"color":"red","label":"这里"}
+{"op":"draw_arrow","from_x":0.45,"from_y":0.55,"to_x":0.62,"to_y":0.32,"color":"red","label":"点这里"}
+{"op":"draw_shape","shape":"8","x":0.5,"y":0.5,"size":140,"color":"red"}
+{"op":"draw_stroke","points":[[0.3,0.4],[0.5,0.4],[0.5,0.6]],"color":"red"}
+{"op":"clear_ink"}
+{"op":"drag_path","points":[[0.35,0.45],[0.50,0.35],[0.65,0.45],[0.50,0.55],[0.35,0.45]],"duration_ms":220}
 {"op":"ask_confirm","message":"确认永久删除这 3 个文件？"}
 {"op":"speak","text":"可以，我能看到当前窗口。"}
 {"op":"yield"}
@@ -56,7 +62,14 @@
 - hotkey：keys 为非空数组；修饰键 cmd/ctrl/option/shift；主键 a-z、0-9、return、space、tab、backspace、escape、left/right/up/down、f1-f12 等。方向键示例：["up"]、["down"]、["left"]、["right"]。
 - scroll：dx、dy 为像素滚动量，可选 x、y；dy 负数向下。
 - inspect_screen：需要刷新视觉、看局部细节或验证布局时使用；理由写 reason。宿主下一轮附带最新截图，不存在固定次数上限；视觉上下文（Canvas、游戏、视频、AX 稀疏）宿主每次都会自动附图，不需要重复请求。
-- draw_hint：只做屏幕标注，不执行真实点击；label 简短，优先 id。
+- draw_hint：只做屏幕箭头气泡标注，不执行真实点击；label 简短，优先 id。
+- draw_circle：在屏幕上用红笔手绘圈出目标（不点击底层应用）。**圈按钮/控件时务必传 id**（宿主直接锚定 AX 精确边框，零偏差）；圈无编号区域时可传 0...1 归一化坐标或全局坐标 x,y 及可选 width/height。
+- draw_arrow：在屏幕上画指示箭头（from_x/from_y → to_x/to_y，支持 0...1 归一化坐标或全局坐标，可选 color/label）。
+- draw_shape：在屏幕上画参数化图形或数字（shape 支持 circle/rect/check/cross/underline/star 以及数字 0-9 如 "8"；x,y 支持归一化坐标，size 默认 120）。
+- draw_stroke：在屏幕上画任意折线/手绘路径（points 至少 2 个点，支持 [[x,y],...]）。
+- clear_ink：清空屏幕上所有临时标注笔迹。
+- drag_path：在当前应用内执行真实鼠标按住拖拽（用于无边记/画板绘图、拉进度条、框选文字）；points 至少 2 个点（支持 0...1 归一化坐标），可选 duration_ms。
+- 若输入中出现 [User screen annotation]，说明用户刚用画笔在屏幕上圈出了区域（截图上可见笔迹，并附带精确坐标与重叠控件 #ID），优先操作或回答用户圈中的内容。
 - ask_confirm：对不可逆/高风险操作先确认；message 简短说明后果。终端里的 sudo、rm -rf 等即使直接 type 也会被宿主拦截并要求确认。
 - speak：面向用户的最终可见回答（同时显示为字幕气泡并可选播报）。中文约 1–2 句、不超过 80 字；英文不超过约 160 字符。只写最终用户可见内容，绝不写思考过程、推理草稿、计划或 Markdown。即使用户只是提问、不需要动作，也要先 speak。
 - yield / finish：不要在同行附加其他字段。

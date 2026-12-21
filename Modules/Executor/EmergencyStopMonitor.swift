@@ -91,6 +91,7 @@ public final class EmergencyStopMonitor: EmergencyMonitorProtocol, @unchecked Se
     private var monitorRunLoop: CFRunLoop?
     private var running = false
     private var mode: ExecutionMode = .drive
+    private var isAnnotating = false
     private var escapeDetector = DoubleEscapeDetector(interval: 0.4)
     private var movementTracker = HumanMovementTracker(threshold: 30)
 
@@ -124,9 +125,20 @@ public final class EmergencyStopMonitor: EmergencyMonitorProtocol, @unchecked Se
         setModeSync(mode)
     }
 
+    public func setAnnotating(_ annotating: Bool) async {
+        setAnnotatingSync(annotating)
+    }
+
     private func setModeSync(_ mode: ExecutionMode) {
         lock.lock()
         self.mode = mode
+        movementTracker.reset()
+        lock.unlock()
+    }
+
+    private func setAnnotatingSync(_ annotating: Bool) {
+        lock.lock()
+        self.isAnnotating = annotating
         movementTracker.reset()
         lock.unlock()
     }
@@ -265,7 +277,7 @@ public final class EmergencyStopMonitor: EmergencyMonitorProtocol, @unchecked Se
                 fire = movementTracker.ingest(
                     point: point,
                     isSynthetic: isSynthetic,
-                    armed: mode == .drive
+                    armed: mode == .drive && !isAnnotating
                 )
             }
             lock.unlock()

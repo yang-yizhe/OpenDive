@@ -122,8 +122,8 @@ public actor VoiceModelDownloader {
                     ),
                     progressHandler: handler
                 )
-            case .senseVoice:
-                _ = try await SenseVoiceModels.download(
+            case .paraformerZh:
+                _ = try await ParaformerModels.download(
                     precision: .int8,
                     progressHandler: handler
                 )

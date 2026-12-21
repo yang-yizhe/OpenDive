@@ -30,71 +30,98 @@ func drawIcon(size: Int) -> CGImage? {
     context.interpolationQuality = .high
 
     let tile = CGRect(x: 64, y: 64, width: 896, height: 896)
-    let tilePath = CGPath(roundedRect: tile, cornerWidth: 210, cornerHeight: 210, transform: nil)
+    let tilePath = CGPath(roundedRect: tile, cornerWidth: 214, cornerHeight: 214, transform: nil)
 
+    // Deep-ocean midnight-blue -> cobalt -> luminous cyan-teal glass backdrop.
     context.saveGState()
     context.addPath(tilePath)
     context.clip()
-    let colors = [
-        CGColor(red: 0.08, green: 0.42, blue: 0.92, alpha: 1),
-        CGColor(red: 0.10, green: 0.62, blue: 0.88, alpha: 1),
-        CGColor(red: 0.16, green: 0.78, blue: 0.80, alpha: 1),
+    let bgColors = [
+        CGColor(red: 0.04, green: 0.11, blue: 0.30, alpha: 1),
+        CGColor(red: 0.09, green: 0.30, blue: 0.72, alpha: 1),
+        CGColor(red: 0.15, green: 0.74, blue: 0.86, alpha: 1),
     ] as CFArray
-    if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.55, 1]) {
+    if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: bgColors, locations: [0, 0.54, 1]) {
         context.drawLinearGradient(
             gradient,
-            start: CGPoint(x: 160, y: 900),
-            end: CGPoint(x: 860, y: 120),
+            start: CGPoint(x: 150, y: 920),
+            end: CGPoint(x: 880, y: 110),
             options: []
         )
     }
-    // Soft highlight in the upper-left.
-    if let glow = CGGradient(
+
+    // Soft upper-left atmospheric bloom.
+    if let bloom = CGGradient(
         colorsSpace: CGColorSpaceCreateDeviceRGB(),
         colors: [
-            CGColor(red: 1, green: 1, blue: 1, alpha: 0.28),
-            CGColor(red: 1, green: 1, blue: 1, alpha: 0.0),
+            CGColor(red: 0.45, green: 0.88, blue: 1.0, alpha: 0.34),
+            CGColor(red: 0.45, green: 0.88, blue: 1.0, alpha: 0.0),
         ] as CFArray,
         locations: [0, 1]
     ) {
         context.drawRadialGradient(
-            glow,
-            startCenter: CGPoint(x: 310, y: 780),
-            startRadius: 10,
-            endCenter: CGPoint(x: 310, y: 780),
-            endRadius: 480,
+            bloom,
+            startCenter: CGPoint(x: 290, y: 800),
+            startRadius: 12,
+            endCenter: CGPoint(x: 290, y: 800),
+            endRadius: 500,
+            options: []
+        )
+    }
+
+    // Subtle bottom-center ambient glow behind the waveform.
+    if let waveGlow = CGGradient(
+        colorsSpace: CGColorSpaceCreateDeviceRGB(),
+        colors: [
+            CGColor(red: 0.25, green: 0.90, blue: 1.0, alpha: 0.32),
+            CGColor(red: 0.25, green: 0.90, blue: 1.0, alpha: 0.0),
+        ] as CFArray,
+        locations: [0, 1]
+    ) {
+        context.drawRadialGradient(
+            waveGlow,
+            startCenter: CGPoint(x: 512, y: 500),
+            startRadius: 20,
+            endCenter: CGPoint(x: 512, y: 500),
+            endRadius: 340,
             options: []
         )
     }
     context.restoreGState()
 
-    // Outer highlight border.
+    // Specular rim border.
     context.addPath(tilePath)
-    context.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.28))
+    context.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.26))
     context.setLineWidth(10)
     context.strokePath()
 
-    // Magnifying glass lens.
-    let lensCenter = CGPoint(x: 470, y: 540)
-    let lensRadius: CGFloat = 178
-    context.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.98))
-    context.setLineWidth(52)
-    context.setLineCap(.round)
-    context.addEllipse(in: CGRect(
-        x: lensCenter.x - lensRadius,
-        y: lensCenter.y - lensRadius,
-        width: lensRadius * 2,
-        height: lensRadius * 2
-    ))
-    context.strokePath()
+    // Five centered frosted-white rounded voice waveform bars.
+    let barWidth: CGFloat = 78
+    let barSpacing: CGFloat = 52
+    let barHeights: [CGFloat] = [196, 368, 520, 368, 196]
+    let totalWidth = CGFloat(barHeights.count) * barWidth + CGFloat(barHeights.count - 1) * barSpacing
+    let startX = (1024.0 - totalWidth) / 2.0
+    let centerY: CGFloat = 508.0
 
-    // Handle.
-    context.setLineWidth(66)
-    context.move(to: CGPoint(x: 600, y: 410))
-    context.addLine(to: CGPoint(x: 770, y: 240))
-    context.strokePath()
+    context.saveGState()
+    context.setShadow(
+        offset: CGSize(width: 0, height: -14),
+        blur: 28,
+        color: CGColor(red: 0.02, green: 0.09, blue: 0.26, alpha: 0.36)
+    )
+    for (index, height) in barHeights.enumerated() {
+        let x = startX + CGFloat(index) * (barWidth + barSpacing)
+        let y = centerY - height / 2.0
+        let rect = CGRect(x: x, y: y, width: barWidth, height: height)
+        let path = CGPath(roundedRect: rect, cornerWidth: barWidth / 2.0, cornerHeight: barWidth / 2.0, transform: nil)
+        let alpha: CGFloat = index == 2 ? 0.99 : (index == 1 || index == 3 ? 0.93 : 0.85)
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: alpha))
+        context.addPath(path)
+        context.fillPath()
+    }
+    context.restoreGState()
 
-    // Sparkle at the upper-right of the lens.
+    // Subtle four-point sparkle in the upper-right to convey AI intelligence.
     func sparkle(center: CGPoint, radius: CGFloat, waist: CGFloat) {
         let path = CGMutablePath()
         path.move(to: CGPoint(x: center.x, y: center.y + radius))
@@ -106,11 +133,11 @@ func drawIcon(size: Int) -> CGImage? {
         context.addPath(path)
         context.fillPath()
     }
-    context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-    sparkle(center: CGPoint(x: 704, y: 706), radius: 105, waist: 28)
-    sparkle(center: CGPoint(x: 818, y: 806), radius: 42, waist: 11)
-    context.setFillColor(CGColor(red: 0.86, green: 1, blue: 1, alpha: 0.95))
-    sparkle(center: CGPoint(x: 332, y: 832), radius: 34, waist: 9)
+
+    context.setFillColor(CGColor(red: 0.88, green: 0.99, blue: 1.0, alpha: 0.96))
+    sparkle(center: CGPoint(x: 780, y: 786), radius: 66, waist: 16)
+    context.setFillColor(CGColor(red: 0.80, green: 0.96, blue: 1.0, alpha: 0.85))
+    sparkle(center: CGPoint(x: 848, y: 710), radius: 26, waist: 7)
 
     return context.makeImage()
 }

@@ -15,12 +15,17 @@ public enum MouseClickKind: Sendable, Equatable {
 public protocol InputPosting: AnyObject {
     func moveMouse(to point: CGPoint)
     func click(at point: CGPoint, kind: MouseClickKind)
+    func dragPath(points: [CGPoint], durationMs: Int)
     func scroll(dx: Double, dy: Double, at point: CGPoint?)
     func sendHotkey(keys: [String]) throws
     func sendUnicodeText(_ text: String)
     func sendPasteShortcut()
     func sendReturn()
     func releaseAllModifiers()
+}
+
+public extension InputPosting {
+    func dragPath(points: [CGPoint], durationMs: Int) {}
 }
 
 public struct ClipboardPayload: Sendable, Equatable {

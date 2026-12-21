@@ -28,6 +28,24 @@ func runAgentActionTests(reporter: TestReporter) async {
             #"{"op":"spotlight_launch","query":"季度报告"}"#: .spotlightLaunch(query: "季度报告"),
             #"{"op":"adjust_volume","direction":"up"}"#: .adjustVolume(operation: .up),
             #"{"op":"adjust_volume","direction":"unmute"}"#: .adjustVolume(operation: .unmute),
+            #"{"op":"draw_circle","id":5,"color":"red","label":"重点"}"#: .drawCircle(
+                id: 5, x: nil, y: nil, width: nil, height: nil, color: "red", label: "重点"
+            ),
+            #"{"op":"draw_arrow","from_x":0.2,"from_y":0.2,"to_x":0.6,"to_y":0.5,"color":"blue","label":"看这里"}"#: .drawArrow(
+                fromX: 0.2, fromY: 0.2, toX: 0.6, toY: 0.5, color: "blue", label: "看这里"
+            ),
+            #"{"op":"draw_shape","shape":"8","x":0.5,"y":0.5,"size":100,"color":"orange"}"#: .drawShape(
+                shape: "8", x: 0.5, y: 0.5, size: 100, color: "orange", label: nil
+            ),
+            #"{"op":"draw_stroke","points":[[0.1,0.2],[0.3,0.4],[0.5,0.2]],"color":"green"}"#: .drawStroke(
+                points: [ActionPoint(x: 0.1, y: 0.2), ActionPoint(x: 0.3, y: 0.4), ActionPoint(x: 0.5, y: 0.2)],
+                color: "green", width: nil, label: nil
+            ),
+            #"{"op":"clear_ink"}"#: .clearInk,
+            #"{"op":"drag_path","points":[[0.2,0.3],[0.5,0.6]],"duration_ms":180}"#: .dragPath(
+                points: [ActionPoint(x: 0.2, y: 0.3), ActionPoint(x: 0.5, y: 0.6)],
+                durationMs: 180
+            ),
             #"{"op":"yield"}"#: .yield,
             #"{"op":"finish"}"#: .finish,
         ]

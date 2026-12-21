@@ -213,15 +213,42 @@ public struct PerceptionRequest: Sendable, Equatable {
     public var consecutiveNoChange: Int
     /// Ignore cached diff matching and emit the full snapshot.
     public var bypassDiff: Bool
+    /// Optional user-drawn ink strokes to composite onto the captured screenshot.
+    public var userAnnotationStrokes: [OverlayInkStroke]
 
     public init(
         forceScreenshot: Bool = false,
         consecutiveNoChange: Int = 0,
-        bypassDiff: Bool = false
+        bypassDiff: Bool = false,
+        userAnnotationStrokes: [OverlayInkStroke] = []
     ) {
         self.forceScreenshot = forceScreenshot
         self.consecutiveNoChange = consecutiveNoChange
         self.bypassDiff = bypassDiff
+        self.userAnnotationStrokes = userAnnotationStrokes
+    }
+}
+
+/// Fine-grained latency breakdown for a single perception capture.
+public struct PerceptionTimings: Codable, Sendable, Equatable {
+    public var axMs: Double
+    public var captureMs: Double
+    public var ocrMs: Double
+    public var somMs: Double
+    public var fromStreamCache: Bool
+
+    public init(
+        axMs: Double = 0,
+        captureMs: Double = 0,
+        ocrMs: Double = 0,
+        somMs: Double = 0,
+        fromStreamCache: Bool = false
+    ) {
+        self.axMs = axMs
+        self.captureMs = captureMs
+        self.ocrMs = ocrMs
+        self.somMs = somMs
+        self.fromStreamCache = fromStreamCache
     }
 }
 
@@ -233,6 +260,10 @@ public struct PerceptionPayload: Sendable {
     public let windowTitle: String
     public let viewportSize: CGSize
     public let windowFrame: CGRect
+    /// Exact global Quartz frame of the captured screenshot (when attached).
+    /// All visual/overlay normalized coordinates map against `resolvedCaptureFrame`
+    /// so screenshot, OCR, clicks, and ink strokes share one coordinate frame.
+    public let captureFrame: CGRect
     public let diffText: String
     public let nodeMap: [Int: AXElementSnapshot]
     public let nodeCount: Int
@@ -247,6 +278,10 @@ public struct PerceptionPayload: Sendable {
     /// Stable fingerprint of the latest screenshot (used to detect visual
     /// change between steps without re-sending old images to the model).
     public let visualFingerprint: String?
+    /// Per-stage timing breakdown for diagnostics telemetry.
+    public let timings: PerceptionTimings?
+    /// Structured summary of user-drawn ink annotations (bounding rect + overlapping #IDs).
+    public let userAnnotationSummary: String?
 
     public init(
         status: PerceptionStatus,
@@ -255,6 +290,7 @@ public struct PerceptionPayload: Sendable {
         windowTitle: String = "",
         viewportSize: CGSize = .zero,
         windowFrame: CGRect = .zero,
+        captureFrame: CGRect? = nil,
         diffText: String,
         nodeMap: [Int: AXElementSnapshot] = [:],
         nodeCount: Int = 0,
@@ -264,7 +300,9 @@ public struct PerceptionPayload: Sendable {
         capturedAt: Date = Date(),
         isFullSnapshot: Bool = true,
         isVisualContext: Bool = false,
-        visualFingerprint: String? = nil
+        visualFingerprint: String? = nil,
+        timings: PerceptionTimings? = nil,
+        userAnnotationSummary: String? = nil
     ) {
         self.status = status
         self.appName = appName
@@ -272,6 +310,11 @@ public struct PerceptionPayload: Sendable {
         self.windowTitle = windowTitle
         self.viewportSize = viewportSize
         self.windowFrame = windowFrame
+        if let captureFrame, captureFrame.width > 0, captureFrame.height > 0 {
+            self.captureFrame = captureFrame
+        } else {
+            self.captureFrame = windowFrame
+        }
         self.diffText = diffText
         self.nodeMap = nodeMap
         self.nodeCount = nodeCount
@@ -282,6 +325,16 @@ public struct PerceptionPayload: Sendable {
         self.isFullSnapshot = isFullSnapshot
         self.isVisualContext = isVisualContext
         self.visualFingerprint = visualFingerprint
+        self.timings = timings
+        self.userAnnotationSummary = userAnnotationSummary
+    }
+
+    /// Unified reference frame for normalized coordinate mapping.
+    public var resolvedCaptureFrame: CGRect {
+        if captureFrame.width > 0, captureFrame.height > 0 {
+            return captureFrame
+        }
+        return windowFrame
     }
 
     public var elements: [AXElementSnapshot] {

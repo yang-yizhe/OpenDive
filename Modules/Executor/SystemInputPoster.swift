@@ -53,6 +53,57 @@ public final class SystemInputPoster: InputPosting {
         }
     }
 
+    /// High-speed continuous left-mouse drag along `points` for drawing inside
+    /// canvas apps (Freeform, Preview, Figma), sliders, or text selection.
+    public func dragPath(points: [CGPoint], durationMs: Int) {
+        let sampled = OverlayInkEngine.resample(points: points, spacing: 6)
+        guard let start = sampled.first, let end = sampled.last, sampled.count >= 2 else {
+            return
+        }
+        let source = CGEventSource(stateID: .hidSystemState)
+        postMouseMove(to: start, source: source)
+        guard let down = CGEvent(
+            mouseEventSource: source,
+            mouseType: .leftMouseDown,
+            mouseCursorPosition: start,
+            mouseButton: .left
+        ) else {
+            return
+        }
+        down.setIntegerValueField(.mouseEventClickState, value: 1)
+        SyntheticInput.mark(down)
+        down.post(tap: .cghidEventTap)
+        usleep(4_000)
+
+        let totalUs = max(30_000, min(600_000, durationMs * 1_000))
+        let stepCount = max(1, sampled.count - 1)
+        let perStepUs = UInt32(max(1_200, min(8_000, totalUs / stepCount)))
+        for point in sampled.dropFirst() {
+            guard let drag = CGEvent(
+                mouseEventSource: source,
+                mouseType: .leftMouseDragged,
+                mouseCursorPosition: point,
+                mouseButton: .left
+            ) else {
+                continue
+            }
+            SyntheticInput.mark(drag)
+            drag.post(tap: .cghidEventTap)
+            usleep(perStepUs)
+        }
+
+        if let up = CGEvent(
+            mouseEventSource: source,
+            mouseType: .leftMouseUp,
+            mouseCursorPosition: end,
+            mouseButton: .left
+        ) {
+            up.setIntegerValueField(.mouseEventClickState, value: 1)
+            SyntheticInput.mark(up)
+            up.post(tap: .cghidEventTap)
+        }
+    }
+
     public func scroll(dx: Double, dy: Double, at point: CGPoint?) {
         let source = CGEventSource(stateID: .hidSystemState)
         if let point {

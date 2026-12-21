@@ -8,7 +8,7 @@ private func amplitudeFrame(_ amplitude: Float, count: Int = 256) -> [Float] {
 
 @MainActor
 func runPhase5Tests(reporter: TestReporter) async {
-    await reporter.test("语音模型目录定位与回退：VAD / LocalVQE / SenseVoice / Kokoro") {
+    await reporter.test("语音模型目录定位与回退：VAD / LocalVQE / Kokoro（SenseVoice 已移除）") {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("OpenDiveModelTest-\(UUID().uuidString)", isDirectory: true)
         let fluidRoot = root.appendingPathComponent("FluidAudio", isDirectory: true)
@@ -19,16 +19,11 @@ func runPhase5Tests(reporter: TestReporter) async {
         let directories = [
             models.appendingPathComponent("silero-vad/silero-vad-unified-256ms-v6.2.1.mlmodelc", isDirectory: true),
             models.appendingPathComponent("localvqe/localvqe-v1.3-4.8M-16ms.mlmodelc", isDirectory: true),
-            models.appendingPathComponent("sensevoice-small/SenseVoicePreprocessor.mlmodelc", isDirectory: true),
-            models.appendingPathComponent("sensevoice-small/SenseVoiceSmall_int8.mlmodelc", isDirectory: true),
-            models.appendingPathComponent("sensevoice-small", isDirectory: true),
             ttsRoot.appendingPathComponent("kokoro-82m-coreml/ANE-zh", isDirectory: true),
         ]
         for directory in directories {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        try Data("{}".utf8).write(to: models.appendingPathComponent("sensevoice-small/vocab.json"))
-        try Data("model".utf8).write(to: models.appendingPathComponent("sensevoice-small/SenseVoiceSmall_int8.mlmodelc/weights.bin"))
         try Data("voice".utf8).write(to: ttsRoot.appendingPathComponent("kokoro-82m-coreml/ANE-zh/vocab.json"))
 
         let locator = VoiceModelLocator(
@@ -37,20 +32,27 @@ func runPhase5Tests(reporter: TestReporter) async {
         )
         try TestReporter.expect(locator.allModelsCached, "所有伪造模型文件均应被识别")
         try TestReporter.expect(locator.missingModels.isEmpty)
-        try TestReporter.expectEqual(locator.statuses().filter(\.isCached).count, 4)
+        try TestReporter.expectEqual(locator.statuses().filter(\.isCached).count, 3)
 
         let emptyRoot = root.appendingPathComponent("empty", isDirectory: true)
         let emptyLocator = VoiceModelLocator(
             fluidAudioDirectory: emptyRoot.appendingPathComponent("FluidAudio"),
             ttsModelsDirectory: emptyRoot.appendingPathComponent("tts")
         )
-        try TestReporter.expectEqual(emptyLocator.missingModels.count, 4)
+        try TestReporter.expectEqual(emptyLocator.missingModels.count, 3)
         try TestReporter.expect(!emptyLocator.allModelsCached)
 
         try FileManager.default.removeItem(
             at: ttsRoot.appendingPathComponent("kokoro-82m-coreml/ANE-zh/vocab.json")
         )
         try TestReporter.expect(locator.missingModels.contains(.kokoroMandarin))
+
+        // Verify WAV header & DeepSeek ASR URL routing
+        let wav = WAVEncoder.encodePCM16Mono(samples: [0.0, 0.5, -0.5, 1.0], sampleRate: 16_000)
+        try TestReporter.expectEqual(wav.count, 44 + 8)
+        try TestReporter.expectEqual(String(decoding: wav.prefix(4), as: UTF8.self), "RIFF")
+        let cfg = ASRConfiguration(baseURL: "https://api.deepseek.com", apiKey: "sk-test")
+        try TestReporter.expectEqual(cfg.deepSeekASRURL?.absoluteString, "https://api.deepseek.com/v1/tools/asr")
     }
 
     await reporter.test("模型缓存 SHA256 摘要稳定并检测文件改动") {

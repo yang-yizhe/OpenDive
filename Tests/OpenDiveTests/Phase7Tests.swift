@@ -34,12 +34,6 @@ final class MockPerceptionEngine: PerceptionProtocol, @unchecked Sendable {
 }
 
 final class RecordingOverlayManager: OverlayManagerProtocol, @unchecked Sendable {
-    struct Aim: Equatable {
-        let frame: CGRect
-        let label: String?
-        let duration: TimeInterval
-    }
-
     struct Hint: Equatable {
         let frame: CGRect
         let label: String
@@ -47,9 +41,10 @@ final class RecordingOverlayManager: OverlayManagerProtocol, @unchecked Sendable
     }
 
     private let lock = NSLock()
-    private var _aims: [Aim] = []
     private var _hints: [Hint] = []
     private var _ripples: [CGRect] = []
+    private var _inkStrokes: [OverlayInkStroke] = []
+    private var _isAnnotating = false
     private var _confirmations: [ConfirmationRequest] = []
     private var _hiddenConfirmations = 0
     private var _captions: [String] = []
@@ -62,16 +57,38 @@ final class RecordingOverlayManager: OverlayManagerProtocol, @unchecked Sendable
     func start() async { lock.withLock { _started += 1 } }
     func stop() async { lock.withLock { _stopped += 1 } }
 
-    func showAim(at frame: CGRect, label: String?, duration: TimeInterval) async {
-        lock.withLock { _aims.append(Aim(frame: frame, label: label, duration: duration)) }
-    }
-
     func showHint(at frame: CGRect, label: String, persistent: Bool) async {
         lock.withLock { _hints.append(Hint(frame: frame, label: label, persistent: persistent)) }
     }
 
     func showRipple(at frame: CGRect) async {
         lock.withLock { _ripples.append(frame) }
+    }
+
+    func addInkStrokes(_ strokes: [OverlayInkStroke]) async {
+        lock.withLock { _inkStrokes.append(contentsOf: strokes) }
+    }
+
+    func clearInk(userOnly: Bool) async {
+        lock.withLock {
+            if userOnly {
+                _inkStrokes.removeAll { $0.isUserAuthored }
+            } else {
+                _inkStrokes.removeAll()
+            }
+        }
+    }
+
+    func setAnnotationMode(_ enabled: Bool) async {
+        lock.withLock { _isAnnotating = enabled }
+    }
+
+    func isAnnotationModeEnabled() async -> Bool {
+        lock.withLock { _isAnnotating }
+    }
+
+    func userInkSnapshot() async -> [OverlayInkStroke] {
+        lock.withLock { _inkStrokes.filter(\.isUserAuthored) }
     }
 
     func clearTransient() async {
@@ -98,9 +115,9 @@ final class RecordingOverlayManager: OverlayManagerProtocol, @unchecked Sendable
         lock.withLock { _huds.append(hud) }
     }
 
-    var aims: [Aim] { lock.withLock { _aims } }
     var hints: [Hint] { lock.withLock { _hints } }
     var ripples: [CGRect] { lock.withLock { _ripples } }
+    var inkStrokes: [OverlayInkStroke] { lock.withLock { _inkStrokes } }
     var confirmations: [ConfirmationRequest] { lock.withLock { _confirmations } }
     var hiddenConfirmations: Int { lock.withLock { _hiddenConfirmations } }
     var captions: [String] { lock.withLock { _captions } }
@@ -122,6 +139,7 @@ final class MockVoiceReflex: VoiceReflexProtocol, @unchecked Sendable {
     private var _pauseCount = 0
     private var _resumeCount = 0
     private var _isSpeaking = false
+    private var _duckingStates: [Bool] = []
     let startError: VoiceReflexError?
 
     init(startError: VoiceReflexError? = nil) {
@@ -156,6 +174,10 @@ final class MockVoiceReflex: VoiceReflexProtocol, @unchecked Sendable {
         lock.withLock { _isSpeaking }
     }
 
+    func setPlaybackDucking(_ ducked: Bool) async {
+        lock.withLock { _duckingStates.append(ducked) }
+    }
+
     func pauseCapture() async {
         lock.withLock { _pauseCount += 1 }
     }
@@ -179,6 +201,7 @@ final class MockVoiceReflex: VoiceReflexProtocol, @unchecked Sendable {
     var stopCount: Int { lock.withLock { _stopCount } }
     var pauseCount: Int { lock.withLock { _pauseCount } }
     var resumeCount: Int { lock.withLock { _resumeCount } }
+    var duckingStates: [Bool] { lock.withLock { _duckingStates } }
 }
 
 final class MockEmergencyMonitor: EmergencyMonitorProtocol, @unchecked Sendable {
@@ -344,6 +367,14 @@ func runPhase7Tests(reporter: TestReporter) async {
         try TestReporter.expectEqual(VoiceConfirmationMatcher.evaluate("不要取消"), .confirm)
         try TestReporter.expectEqual(VoiceConfirmationMatcher.evaluate("不确认"), .cancel)
         try TestReporter.expectEqual(VoiceConfirmationMatcher.evaluate("今天天气怎么样"), .unknown)
+        // Expanded conversational stop words & negation/compound-command guards
+        try TestReporter.expect(VoiceStopWordMatcher.matches("别点了"))
+        try TestReporter.expect(VoiceStopWordMatcher.matches("先停一下"))
+        try TestReporter.expect(VoiceStopWordMatcher.matches("算了别点了"))
+        try TestReporter.expect(VoiceStopWordMatcher.matches("stop clicking"))
+        try TestReporter.expect(!VoiceStopWordMatcher.matches("不要停"))
+        try TestReporter.expect(!VoiceStopWordMatcher.matches("玩 2048 不要停"))
+        try TestReporter.expect(!VoiceStopWordMatcher.matches("停一下，别点那个，点右边那个"))
     }
 
     await reporter.test("任务复杂度：单步不升级，跨应用/多步进入持续循环并按需思考") {
@@ -549,8 +580,7 @@ func runPhase7Tests(reporter: TestReporter) async {
         try TestReporter.expectEqual(clipboard.text, "原剪贴板")
         try TestReporter.expectEqual(clipboard.writeCount, 1)
         try TestReporter.expectEqual(clipboard.restoreCount, 1)
-        try TestReporter.expect(overlay.aims.contains { $0.frame == node.frame })
-        try TestReporter.expect(!overlay.ripples.isEmpty)
+        try TestReporter.expect(overlay.ripples.contains(node.frame))
         try TestReporter.expectEqual(overlay.lastHUD?.actionsThisTurn, 2)
         try TestReporter.expect(overlay.lastHUD?.statusMessage.contains("完成") == true)
 
@@ -613,7 +643,7 @@ func runPhase7Tests(reporter: TestReporter) async {
         try TestReporter.expectEqual(poster.hotkeys, [])
         try TestReporter.expectEqual(clipboard.writeCount, 0)
         try TestReporter.expectEqual(clipboard.text, "原始内容")
-        try TestReporter.expect(overlay.aims.count >= 1, "click 降级应有视觉反馈")
+        try TestReporter.expect(!overlay.inkStrokes.isEmpty, "click 降级应绘制手绘红圈反馈")
         try TestReporter.expect(overlay.hints.contains { $0.label.contains("仅标注：点击这里") && $0.frame == node.frame })
         try TestReporter.expect(overlay.hints.contains { $0.label == "点这里新建文件夹" })
         try TestReporter.expectEqual(overlay.lastHUD?.actionsThisTurn, 2)
@@ -1337,14 +1367,14 @@ func runPhase7Tests(reporter: TestReporter) async {
         let notch = CGRect(x: 663, y: 945, width: 186, height: 37)
         let notched = IslandScreenGeometry(screenFrame: screen, notchFrame: notch)
         let idle = notched.layout(for: .idle)
-        try TestReporter.expectEqual(idle.islandSize, CGSize(width: 186, height: 37))
+        try TestReporter.expectEqual(idle.islandSize, CGSize(width: 198, height: 37))
         try TestReporter.expectEqual(idle.islandTopInset, 0)
         try TestReporter.expectEqual(idle.visibleGlobalRect.maxY, screen.maxY)
         let compact = notched.layout(for: .compact)
-        try TestReporter.expectEqual(compact.islandSize, CGSize(width: 282, height: 73))
+        try TestReporter.expectEqual(compact.islandSize, CGSize(width: 298, height: 37))
         try TestReporter.expectEqual(compact.visibleGlobalRect.maxY, screen.maxY)
         let expanded = notched.layout(for: .expanded)
-        try TestReporter.expectEqual(expanded.islandSize, CGSize(width: 362, height: 179))
+        try TestReporter.expectEqual(expanded.islandSize, CGSize(width: 436, height: 171))
         try TestReporter.expectEqual(expanded.visibleGlobalRect.maxY, screen.maxY)
         try TestReporter.expectEqual(expanded.notchWidth, 186)
         try TestReporter.expectEqual(expanded.notchHeight, 37)
@@ -1352,13 +1382,13 @@ func runPhase7Tests(reporter: TestReporter) async {
 
         let external = IslandScreenGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080), notchFrame: nil)
         let idleExternal = external.layout(for: .idle)
-        try TestReporter.expectEqual(idleExternal.islandSize, CGSize(width: 120, height: 6))
-        try TestReporter.expectEqual(idleExternal.islandTopInset, 0)
+        try TestReporter.expectEqual(idleExternal.islandSize, CGSize(width: 96, height: 8))
+        try TestReporter.expectEqual(idleExternal.islandTopInset, 6)
         let compactExternal = external.layout(for: .compact)
-        try TestReporter.expectEqual(compactExternal.islandSize, CGSize(width: 260, height: 62))
-        try TestReporter.expectEqual(compactExternal.islandTopInset, 8)
+        try TestReporter.expectEqual(compactExternal.islandSize, CGSize(width: 224, height: 36))
+        try TestReporter.expectEqual(compactExternal.islandTopInset, 10)
         let expandedExternal = external.layout(for: .expanded)
-        try TestReporter.expectEqual(expandedExternal.islandSize, CGSize(width: 380, height: 156))
+        try TestReporter.expectEqual(expandedExternal.islandSize, CGSize(width: 428, height: 168))
         try TestReporter.expectEqual(expandedExternal.islandTopInset, 10)
         try TestReporter.expectEqual(expandedExternal.visibleGlobalRect.maxY, external.screenFrame.maxY - 10)
     }
@@ -1375,7 +1405,7 @@ func runPhase7Tests(reporter: TestReporter) async {
         try await waitUntil("执行态进入 Active Compact") {
             model.presentation == .compact
         }
-        store.hud.state = .listening
+        store.hud.state = .idle
         store.hud.partialTranscript = ""
         try? await Task.sleep(for: .milliseconds(1_650))
         try TestReporter.expectEqual(model.presentation, .idle)
@@ -1502,5 +1532,152 @@ func runPhase7Tests(reporter: TestReporter) async {
         try TestReporter.expectEqual(voice.stopCount, 1)
         await orchestrator.stop()
         try TestReporter.expectEqual(overlay.stoppedCount, 1)
+    }
+
+    await reporter.test("默认关闭语音播报且可区分附和词与打断指令") {
+        try TestReporter.expectEqual(TTSPreferences.default.enabled, false)
+        try TestReporter.expectEqual(OverlayHUDStore().voiceReplyEnabled, false)
+        try TestReporter.expect(VoiceBackchannelMatcher.isBackchannel("嗯"))
+        try TestReporter.expect(VoiceBackchannelMatcher.isBackchannel("好"))
+        try TestReporter.expect(VoiceBackchannelMatcher.isBackchannel("ok"))
+        try TestReporter.expect(!VoiceBackchannelMatcher.isBackchannel("停"))
+        try TestReporter.expect(!VoiceBackchannelMatcher.isBackchannel("打开设置"))
+    }
+
+    await reporter.test("坐标统一：归一化 click 与 draw_hint 严格绑定副屏 captureFrame") {
+        let poster = RecordingInputPoster()
+        let clipboard = InMemoryClipboardAccess(text: "")
+        let executor = ActionExecutor(poster: poster, clipboard: clipboard)
+        let secondaryWindow = CGRect(x: 1512, y: -120, width: 1000, height: 800)
+        let payload = PerceptionPayload(
+            status: .ok,
+            appName: "Finder",
+            bundleID: "com.apple.finder",
+            windowTitle: "Secondary",
+            viewportSize: secondaryWindow.size,
+            windowFrame: secondaryWindow,
+            captureFrame: secondaryWindow,
+            diffText: "[Perception: empty]",
+            nodeMap: [:],
+            nodeCount: 0,
+            capturedAt: Date(),
+            isFullSnapshot: true
+        )
+        let perception = MockPerceptionEngine(payloads: [payload])
+        let brain = ScriptedStreamBrain(
+            actions: [
+                .drawHint(id: nil, x: 0.25, y: 0.5, label: "这里"),
+                .click(id: nil, x: 0.5, y: 0.25),
+                .finish,
+            ],
+            chunkDelayMilliseconds: 5
+        )
+        let overlay = RecordingOverlayManager()
+        let voice = MockVoiceReflex()
+        let orchestrator = makeOrchestrator(
+            perception: perception,
+            brain: brain,
+            voice: voice,
+            executor: executor,
+            overlay: overlay,
+            telemetry: TelemetryTracker()
+        )
+        await orchestrator.start()
+        try await orchestrator.setVoiceEnabled(true)
+        voice.emit(.finalTranscript("标注并点击副屏目标"))
+        try await waitUntil("副屏归一化标注与点击完成") {
+            poster.clicks.count == 1 && overlay.hints.count == 1
+        }
+        try TestReporter.expectEqual(poster.clicks.first?.point, CGPoint(x: 2012, y: 80))
+        let hintFrame = try TestReporter.require(overlay.hints.first?.frame)
+        try TestReporter.expectEqual(hintFrame.midX, 1762)
+        try TestReporter.expectEqual(hintFrame.midY, 280)
+        await orchestrator.stop()
+    }
+
+    await reporter.test("Voice-Light 私有抢跑提交门：final 到达前零副作用，final 匹配立即提交") {
+        let poster = RecordingInputPoster()
+        let clipboard = InMemoryClipboardAccess(text: "")
+        let executor = ActionExecutor(poster: poster, clipboard: clipboard)
+        let node = elementNode(id: 1, title: "保存", frame: CGRect(x: 100, y: 100, width: 80, height: 30))
+        let perception = MockPerceptionEngine(payloads: [perceptionPayload(nodes: [node])])
+        let recorder = IntentRecorder()
+        let brain = ScriptedStreamBrain(chunkDelayMilliseconds: 10) { intent, _, _ in
+            _ = recorder.record(intent)
+            return [.click(id: 1, x: nil, y: nil), .speak(text: "已保存"), .finish]
+        }
+        let overlay = RecordingOverlayManager()
+        let voice = MockVoiceReflex()
+        let orchestrator = makeOrchestrator(
+            perception: perception,
+            brain: brain,
+            voice: voice,
+            executor: executor,
+            overlay: overlay,
+            telemetry: TelemetryTracker()
+        )
+        await orchestrator.start()
+        try await orchestrator.setVoiceEnabled(true)
+        voice.emit(.partialTranscript("点击保存按钮"))
+        try await waitUntil("私有抢跑已发起推理") {
+            recorder.callCount == 1 && overlay.lastHUD?.state == .speculating
+        }
+        try? await Task.sleep(for: .milliseconds(120))
+        try TestReporter.expectEqual(poster.clicks.count, 0, "final 到达前不应产生真实点击")
+        try TestReporter.expectEqual(voice.speaks.count, 0, "final 到达前不应提前播报")
+
+        voice.emit(.finalTranscript("点击保存按钮"))
+        try await waitUntil("final 匹配后立即放行提交") {
+            poster.clicks.count == 1
+                && voice.speaks == ["已保存"]
+                && overlay.lastHUD?.state == .listening
+        }
+        try TestReporter.expectEqual(recorder.callCount, 1, "匹配 final 应直接复用私有分支不重发")
+        await orchestrator.stop()
+    }
+
+    await reporter.test("可逆 Ducking 打断：附和词恢复音量，真实指令打断并执行") {
+        let poster = RecordingInputPoster()
+        let clipboard = InMemoryClipboardAccess(text: "")
+        let executor = ActionExecutor(poster: poster, clipboard: clipboard)
+        let perception = MockPerceptionEngine(payloads: [perceptionPayload()])
+        let recorder = IntentRecorder()
+        let brain = ScriptedStreamBrain(chunkDelayMilliseconds: 5) { intent, _, _ in
+            _ = recorder.record(intent)
+            return [.finish]
+        }
+        let overlay = RecordingOverlayManager()
+        let voice = MockVoiceReflex()
+        let orchestrator = makeOrchestrator(
+            perception: perception,
+            brain: brain,
+            voice: voice,
+            executor: executor,
+            overlay: overlay,
+            telemetry: TelemetryTracker()
+        )
+        await orchestrator.start()
+        try await orchestrator.setVoiceEnabled(true)
+
+        voice.setSpeaking(true)
+        voice.emit(.bargeInDetected)
+        try await waitUntil("播报中检测到人声时先压低音量") {
+            voice.duckingStates.last == true
+        }
+        try TestReporter.expectEqual(voice.stopSpeakingCount, 0, "Ducking 阶段不应直接硬中断播报")
+
+        voice.emit(.finalTranscript("嗯"))
+        try await waitUntil("附和词恢复原音量") {
+            voice.duckingStates.last == false
+        }
+        try TestReporter.expectEqual(voice.stopSpeakingCount, 0)
+        try TestReporter.expectEqual(recorder.callCount, 0)
+
+        voice.emit(.finalTranscript("向下滚动"))
+        try await waitUntil("真实指令立刻中断播报并执行") {
+            poster.scrolls.count == 1 && voice.stopSpeakingCount >= 1
+        }
+        voice.setSpeaking(false)
+        await orchestrator.stop()
     }
 }

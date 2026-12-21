@@ -291,11 +291,19 @@ public actor TTSPlaybackService {
             return
         }
 
+        player.volume = 1.0
         player.scheduleBuffer(buffer, at: nil, options: []) { [weak self] in
             Task { await self?.bufferDidFinish(token: token) }
         }
         player.play()
         startLevelFeed(samples: samples, sampleRate: sampleRate, token: token)
+    }
+
+    /// Reversible ducking for Voice-Light style full-duplex barge-in:
+    /// lowers playback volume immediately on suspected human speech and
+    /// restores full volume if streaming ASR confirms a backchannel.
+    public func setDucking(_ ducked: Bool) {
+        player.volume = ducked ? 0.15 : 1.0
     }
 
     public func stop() {
@@ -305,6 +313,7 @@ public actor TTSPlaybackService {
         levelTask = nil
         onLevel?(0)
         player.stop()
+        player.volume = 1.0
         if engine.isRunning {
             engine.pause()
         }

@@ -7,15 +7,27 @@ public protocol OverlayManagerProtocol: Sendable {
     func start() async
     func stop() async
 
-    /// Highlights a target for a click. The orchestrator calls this roughly
-    /// 100 ms before executing a real click.
-    func showAim(at frame: CGRect, label: String?, duration: TimeInterval) async
-
     /// Draws a persistent teaching bubble. Used by `draw_hint` and Dry-run.
     func showHint(at frame: CGRect, label: String, persistent: Bool) async
 
     func showRipple(at frame: CGRect) async
     func clearTransient() async
+
+    /// Appends AI- or user-authored ink strokes onto the fullscreen overlay.
+    func addInkStrokes(_ strokes: [OverlayInkStroke]) async
+
+    /// Clears ink strokes (all strokes, or user-authored strokes only).
+    func clearInk(userOnly: Bool) async
+
+    /// Toggles interactive fullscreen user annotation mode (`⌥D`).
+    func setAnnotationMode(_ enabled: Bool) async
+
+    /// Returns whether interactive user annotation mode is currently active.
+    func isAnnotationModeEnabled() async -> Bool
+
+    /// Returns the currently visible user-authored ink strokes in global
+    /// Quartz coordinates so they can be composited into the next screenshot.
+    func userInkSnapshot() async -> [OverlayInkStroke]
 
     func showConfirmation(_ request: ConfirmationRequest) async
     func hideConfirmation() async
@@ -47,4 +59,9 @@ public extension OverlayManagerProtocol {
 
     func holdAssistantCaption(for text: String) async {}
     func updateAudioLevel(_ level: Float) async {}
+    func addInkStrokes(_ strokes: [OverlayInkStroke]) async {}
+    func clearInk(userOnly: Bool) async {}
+    func setAnnotationMode(_ enabled: Bool) async {}
+    func isAnnotationModeEnabled() async -> Bool { false }
+    func userInkSnapshot() async -> [OverlayInkStroke] { [] }
 }

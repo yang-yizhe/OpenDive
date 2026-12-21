@@ -19,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>0.2.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key>
@@ -33,7 +33,7 @@
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 OpenDive Contributors. MIT License.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>OpenDive 使用麦克风进行本地语音识别与全双工语音控制，音频在设备端处理。</string>
+    <string>OpenDive 使用麦克风进行本地流式语音识别与全双工语音控制。</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>OpenDive 仅在必要时截取当前窗口用于视觉兜底，截图不会上传至隐私黑名单应用。</string>
     <key>NSPrincipalClass</key>

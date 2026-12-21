@@ -29,7 +29,7 @@
 
 <p align="center">
   <a href="https://github.com/yang-yizhe/OpenDive/releases/latest">
-    <img alt="Download the latest OpenDive DMG" src="https://img.shields.io/badge/Download-v0.1.0%20DMG-111111?style=for-the-badge&logo=apple">
+    <img alt="Download the latest OpenDive DMG" src="https://img.shields.io/badge/Download-v0.2.0-111111?style=for-the-badge&logo=apple">
   </a>
 </p>
 
@@ -37,9 +37,9 @@
   <a href="https://yang-yizhe.github.io/OpenDive/"><strong>Website & four demo videos →</strong></a>
 </p>
 
-OpenDive is a **100% native Swift 6 macOS desktop operator**. It combines an on-device voice cascade, semantic end-of-turn detection, accessibility-tree perception, a local fast path, and high-frequency cloud computer-use reasoning. No Python, Node.js, Electron, local WebSocket service, or bundled runtime is required.
+OpenDive is a **100% native Swift 6 macOS desktop operator**. It combines a 4-layer full-duplex on-device voice pipeline, semantic end-of-turn detection, unified-coordinate desktop perception, a local fast path, fullscreen interactive screen annotation, and high-frequency cloud computer-use reasoning. No Python, Node.js, Electron, local WebSocket service, or bundled runtime is required.
 
-> **Current release: v0.1.0 (initial public release).** The app is available as an Apple Silicon DMG on the [Releases](https://github.com/yang-yizhe/OpenDive/releases/latest) page. It is ad-hoc signed and not notarized; see [Install](#install) below.
+> **Current release: v0.2.0.** Apple Silicon installers (`.pkg` & `.zip`) are available on the [Releases](https://github.com/yang-yizhe/OpenDive/releases/latest) page. It is ad-hoc signed and not notarized; see [Install](#install) below.
 
 ## Demos
 
@@ -49,6 +49,15 @@ Four short real-screen clips live on the [OpenDive website](https://yang-yizhe.g
 - **Mailbox by voice** — sign in, open inbox, read a message, ask for a summary and write a new mail.
 - **Delete with an explicit yes** — select a demo file, ask OpenDive to delete it, then confirm in its safety prompt.
 - **Weather across cities** — open Weather, check Shenzhen, search San Francisco and open its forecast.
+
+## What's new in v0.2.0
+
+- **4-layer full-duplex voice pipeline.** Local streaming **Paraformer-large-zh (CoreML INT8 ANE)** ASR emits live partial transcripts while you speak, paired with macOS hardware **VoiceProcessingIO AEC** and **reversible Ducking Barge-in** (ducks playback on speech, auto-restores on backchannels like “嗯/好/ok”, and cancels immediately on stop words or real commands).
+- **Voice-Light private speculative commit gate.** Partial transcripts trigger background pre-perception and pre-inference while holding all desktop side effects and speech behind a private commit gate until Smart Turn confirms the final transcript—matching finals commit with 0 ms delay, and revised finals reuse fresh `< 1.2 s` pre-captured perception.
+- **Zero macOS Speech Recognition TCC popup.** Removed the legacy `SFSpeechRecognizer` fallback and `NSSpeechRecognitionUsageDescription`; speech recognition runs locally on Apple Silicon ANE without triggering system Speech Recognition prompts.
+- **Unified `captureFrame` coordinates across displays.** Fixed coordinate drift between single-window screenshots, Vision OCR, normalized `0...1` clicks, and multi-display overlays (including external displays with negative coordinate offsets).
+- **Speed-first execution & interactive desktop annotation (`⌥D`).** Removed the pre-click aim box in favor of immediate execution with a brief Apple-style click ripple; added fullscreen freehand annotation (`⌥D`) with a cursor-following multi-display toolbar and parametric hand-drawn circles/arrows/shapes.
+- **Silent caption-first by default.** Voice reply (TTS) now defaults to **off** (`voiceReplyEnabled = false`), skipping Kokoro model prewarm unless explicitly enabled in Settings.
 
 ## Why OpenDive
 
@@ -65,22 +74,25 @@ Four short real-screen clips live on the [OpenDive website](https://yang-yizhe.g
 
 ```mermaid
 flowchart LR
-    MIC[Microphone] --> VQE[LocalVQE / AEC] --> VAD[Silero VAD]
+    MIC[Microphone + VoiceProcessingIO AEC] --> VQE[LocalVQE] --> VAD[Silero VAD]
+    VAD --> ASR[Paraformer-large-zh INT8 ANE streaming ASR]
     VAD --> ST[Smart Turn v3.2 CoreML]
-    ST --> ASR[SenseVoice streaming ASR]
-    ASR --> FP{Local Fast Path}
-    FP -- hit --> EXE[Action Executor]
+    ASR -- partial --> SPEC[Voice-Light Private Speculative Branch]
+    ST -- final commit --> GATE{Private Commit Gate}
+    SPEC --> GATE
+    GATE --> FP{Local Fast Path}
+    FP -- hit --> EXE[Action Executor + Ripple / Ink]
     FP -- miss --> CUA[DeepSeek-V4.1-Flash CUA]
-    CUA --> PER[AX tree + Set-of-Mark vision]
+    CUA --> PER[AX tree + unified captureFrame vision]
     PER --> CUA
     CUA --> EXE
     EXE --> MAC[macOS desktop]
-    ASR --> TTS[Kokoro / Pocket TTS]
+    GATE -. optional TTS .-> TTS[Kokoro TTS / Reversible Ducking]
 ```
 
 | Layer | What happens |
 | :--- | :--- |
-| **Voice reflex** | FluidAudio LocalVQE → Silero VAD → Smart Turn v3.2 → SenseVoice ASR → optional Kokoro TTS, all on-device. |
+| **Hearing (on-device streaming)** | macOS hardware `VoiceProcessingIO` AEC → FluidAudio LocalVQE → Silero VAD → **Paraformer-large-zh (CoreML INT8 ANE)** streaming partials + local final transcription (zero macOS Speech TCC popup). |
 | **Semantic endpointing** | VAD candidate endpoint after ~150 ms of silence, then Smart Turn (16.8 MB, CPU inference). `p ≥ 0.5` finalizes; lower probabilities keep the same turn open. A bounded hold prevents waiting forever. |
 | **Local fast path** | App launch/switch, URLs, scrolling, next/previous page, mute/volume and stop words run locally without a cloud round trip. |
 | **Cloud CUA** | Full AX summary + latest Set-of-Mark image are sent to DeepSeek. Actions stream back as NDJSON and execute as they arrive. |
@@ -91,12 +103,12 @@ flowchart LR
 
 Requirements: **macOS 14 Sonoma or later**, **Apple Silicon (arm64)**, a working microphone, and a DeepSeek-compatible API key (or a local OpenAI-compatible endpoint).
 
-1. Open the [latest Release](https://github.com/yang-yizhe/OpenDive/releases/latest) and download `OpenDive-v0.1.0-arm64.dmg`.
-2. Open the DMG and drag **OpenDive** into **Applications**.
+1. Open the [latest Release](https://github.com/yang-yizhe/OpenDive/releases/latest) and download `OpenDive-v0.2.0-arm64.pkg` (installer) or `OpenDive-v0.2.0-arm64.zip`.
+2. Run the `.pkg` installer, or unzip the `.zip` and drag **OpenDive** into **Applications**.
 3. This community build is **ad-hoc signed and not notarized**. If Gatekeeper blocks it, right-click the app → **Open**, or allow it under **System Settings → Privacy & Security**.
 4. Launch OpenDive. It is a menu-bar app: look for the sparkle/magnifying-glass icon in the menu bar.
 
-The DMG is about 24 MB. Voice models are not bundled; OpenDive downloads them on first use (see below).
+The installer is about 9 MB. Voice models are not bundled; OpenDive downloads them on first use (see below).
 
 ### First-run checklist
 
@@ -106,7 +118,7 @@ The DMG is about 24 MB. Voice models are not bundled; OpenDive downloads them on
    - **Screen Recording** — Set-of-Mark screenshots when AX is sparse.
    - After enabling **Screen Recording**, quit and reopen OpenDive. If the permission switch appears “on” but the app still reports it missing, reset the old TCC entry with `tccutil reset ScreenCapture com.opendive.app`, re-enable it, and relaunch.
    - Use only one copy of OpenDive (the one in `/Applications`). Old builds in `build/` can confuse TCC and Spotlight.
-2. **Voice models** — in the voice-model window, download the FluidAudio stack (Silero VAD, LocalVQE, SenseVoice, Kokoro; roughly 670 MB). Hugging Face, HF-Mirror and custom HF-compatible mirrors are supported. The Smart Turn v3.2 model (~17 MB) downloads automatically on first use.
+2. **Voice models** — in the voice-model window, download the FluidAudio stack (Silero VAD, LocalVQE, Paraformer-large-zh INT8; Kokoro TTS is optional since voice reply defaults to off). Hugging Face, HF-Mirror and custom HF-compatible mirrors are supported. The Smart Turn v3.2 model (~17 MB) downloads automatically on first use.
 3. **API key** — menu bar → **Settings** → choose DeepSeek Official, OpenRouter, or Custom; enter Base URL / Model ID / API Key; save to Keychain; click **Test Connection**.
 4. **Start listening** — menu bar panel → **Start Voice Listening**. The default wake chord is `option+cmd+space`, but it can collide with Finder search on some macOS versions; set a different chord in **Settings → Wake shortcut** if needed. Clicking the notch/island also wakes a sleeping voice session.
 
@@ -154,7 +166,7 @@ OpenDive downloads open models at runtime; they are not stored in this repositor
 
 | Model | Purpose | Source |
 | :--- | :--- | :--- |
-| Silero VAD, LocalVQE v1.3, SenseVoiceSmall int8, Kokoro ANE | Local voice pipeline | FluidAudio ModelHub (Hugging Face / HF-Mirror / custom mirror) |
+| Silero VAD, LocalVQE v1.3, Paraformer-large-zh INT8 ANE, Kokoro ANE (optional) | Local full-duplex voice pipeline | FluidAudio ModelHub (`FluidInference/paraformer-large-zh-coreml`, Hugging Face / HF-Mirror / custom mirror) |
 | Smart Turn v3.2 CoreML (8M parameters) | Semantic end-of-turn detection | [`aufklarer/Smart-Turn-v3.2-CoreML`](https://huggingface.co/aufklarer/Smart-Turn-v3.2-CoreML) (BSD-2-Clause) |
 
 Smart Turn is cached at:
@@ -195,10 +207,10 @@ Release/signing options such as `OPENDIVE_SIGN_IDENTITY`, `NOTARYTOOL_PROFILE`, 
 - [User guide](docs/USER_GUIDE.md) · [用户手册（中文）](docs/USER_GUIDE.zh-CN.md)
 - [Privacy](PRIVACY.md) · [隐私说明（中文）](PRIVACY.zh-CN.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
-- [Changelog](CHANGELOG.md) · [v0.1.0 release notes](docs/releases/v0.1.0.md)
+- [Changelog](CHANGELOG.md) · [v0.2.0 release notes](docs/releases/v0.2.0.md)
 - [Third-party licenses](THIRD_PARTY_LICENSES.md)
 
-## Known limitations (v0.1.0)
+## Known limitations (v0.2.0)
 
 - Initial public release; expect rough edges in UI copy and edge-case websites. The app UI is Chinese-first in v0.1.0; this README and the user guides are bilingual.
 - Apple Silicon only; no Intel build.

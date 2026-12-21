@@ -2,8 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Native AppKit material behind the SwiftUI capsule. `NSVisualEffectView`
-/// keeps the glass truly system-native and never participates in key focus.
+/// Native AppKit material behind the SwiftUI caption surface.
 private struct CaptionVisualEffectView: NSViewRepresentable {
     let material: NSVisualEffectView.Material
 
@@ -28,27 +27,25 @@ private struct CaptionVisualEffectView: NSViewRepresentable {
 @MainActor
 final class AssistantCaptionModel: ObservableObject {
     @Published var text: String = ""
-    @Published var badge: String?
-    @Published var footnote: String?
     @Published var isVisible: Bool = false
     @Published var position: CaptionPosition = .belowIsland
 }
 
-/// A centered, self-sizing capsule inside a fixed full-height transparent
-/// panel. Width changes are animated around the horizontal center, so the
-/// capsule appears to grow symmetrically from the screen's center line.
+/// A centered, self-sizing Liquid Glass capsule inside a fixed full-height
+/// transparent panel. Tracks the Dynamic Island height smoothly when anchored
+/// below the island.
 private struct AssistantCaptionView: View {
     @ObservedObject var model: AssistantCaptionModel
     @ObservedObject var store: OverlayHUDStore
 
-    private let spring = Animation.spring(response: 0.32, dampingFraction: 0.84)
+    private let spring = Animation.spring(response: 0.34, dampingFraction: 0.84)
 
     var body: some View {
         GeometryReader { proxy in
             VStack(spacing: 0) {
                 if model.position == .belowIsland {
                     captionBubble
-                        .padding(.top, store.islandVisibleHeight + 10)
+                        .padding(.top, store.islandCompactBottom + 10)
                     Spacer(minLength: 0)
                 } else {
                     Spacer(minLength: 0)
@@ -58,7 +55,7 @@ private struct AssistantCaptionView: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: store.islandVisibleHeight)
+        .animation(spring, value: store.islandCompactBottom)
         .animation(spring, value: model.text)
         .animation(spring, value: model.isVisible)
         .animation(spring, value: model.position)
@@ -66,82 +63,77 @@ private struct AssistantCaptionView: View {
     }
 
     private var captionBubble: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.94))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.42, green: 0.78, blue: 1.0),
+                                Color(red: 0.72, green: 0.58, blue: 1.0),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
                     .padding(.top, 1)
 
                 Text(model.text)
-                    .font(.system(size: 14, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.primary)
                     .lineSpacing(3)
                     .contentTransition(.opacity)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(2)
+                    .lineLimit(3)
                     .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(
-                        width: CaptionTextMetrics.width(for: model.text, maxWidth: 442),
+                        width: CaptionTextMetrics.width(for: model.text, maxWidth: 446),
                         alignment: .leading
                     )
             }
 
-            if model.badge != nil || model.footnote != nil {
-                HStack(spacing: 8) {
-                    if let badge = model.badge {
-                        Text(badge)
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(Color.white.opacity(0.15))
-                            )
-                    }
-                    if let footnote = model.footnote {
-                        Text(footnote)
-                            .font(.system(size: 10, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.72))
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
+
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 10)
+        .padding(.vertical, 11)
         .background(
             ZStack {
-                CaptionVisualEffectView(material: .hudWindow)
-                Capsule(style: .continuous)
-                    .fill(Color.black.opacity(0.48))
+                CaptionVisualEffectView(material: .popover)
+                shape.fill(Color.white.opacity(0.04))
             }
-            .clipShape(Capsule(style: .continuous))
+            .clipShape(shape)
         )
         .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.32), Color.white.opacity(0.08)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.65
+            )
         )
-        .shadow(color: .black.opacity(0.36), radius: 18, y: 8)
+        .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
         .frame(maxWidth: 520, alignment: .center)
-        .scaleEffect(x: model.isVisible ? 1 : 0.32, y: 1, anchor: .center)
+        .scaleEffect(x: model.isVisible ? 1 : 0.88, y: model.isVisible ? 1 : 0.92, anchor: .top)
         .opacity(model.isVisible ? 1 : 0)
-        .offset(y: model.isVisible ? 0 : 5)
+        .offset(y: model.isVisible ? 0 : -6)
         .frame(maxWidth: .infinity, alignment: .center)
     }
 }
 
 /// Measures the natural single-line width of an answer so short captions stay
-/// compact and centered; long answers are capped and wrap to at most two lines.
+/// compact and centered; long answers wrap cleanly up to three lines.
 @MainActor
 private enum CaptionTextMetrics {
     private static let font: NSFont = {
-        let base = NSFont.systemFont(ofSize: 14, weight: .medium)
+        let base = NSFont.systemFont(ofSize: 13.5, weight: .medium)
         let descriptor = base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor
-        return NSFont(descriptor: descriptor, size: 14) ?? base
+        return NSFont(descriptor: descriptor, size: 13.5) ?? base
     }()
 
     static func width(for text: String, maxWidth: CGFloat) -> CGFloat {
@@ -150,7 +142,7 @@ private enum CaptionTextMetrics {
             string: text,
             attributes: [.font: font]
         ).size().width
-        return min(maxWidth, max(24, ceil(measured) + 2))
+        return min(maxWidth, max(28, ceil(measured) + 4))
     }
 }
 
@@ -161,11 +153,6 @@ private final class AssistantCaptionPanel: NSPanel {
 }
 
 /// Owns the translucent answer bubble.
-///
-/// The window is a fixed-size, full-height transparent canvas. It is shown
-/// once at launch and never re-ordered or resized for answer updates; only the
-/// SwiftUI text, offset and opacity animate. This keeps Spotlight, context
-/// menus and the active application's focus untouched.
 @MainActor
 final class AssistantCaptionController {
     private let store: OverlayHUDStore
@@ -173,6 +160,7 @@ final class AssistantCaptionController {
     private let positionProvider: @MainActor () -> CaptionPosition
     private let panel: AssistantCaptionPanel
     private let hostingView: NSHostingView<AssistantCaptionView>
+    private var activeDisplayID: CGDirectDisplayID = 0
     private var hideTask: Task<Void, Never>?
 
     init(
@@ -204,19 +192,15 @@ final class AssistantCaptionController {
         panel.isMovableByWindowBackground = false
         panel.isReleasedWhenClosed = false
         panel.isExcludedFromWindowsMenu = true
-        panel.animationBehavior = .utilityWindow
+        panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.contentView = hostingView
         panel.level = .statusBar
         panel.alphaValue = 1
         layoutAndPosition()
-        // Resident from launch. Later display/update/voice paths only change
-        // SwiftUI content and opacity; they never order the panel or activate
-        // the application.
         panel.orderFrontRegardless()
     }
 
-    /// Shows a short answer for `duration` seconds, then fades it away.
     func show(text: String, duration: TimeInterval) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -225,8 +209,6 @@ final class AssistantCaptionController {
         hideTask = nil
         model.position = positionProvider()
         model.text = trimmed
-        model.badge = nil
-        model.footnote = nil
         model.isVisible = true
 
         hideTask = Task { @MainActor [weak self] in
@@ -236,24 +218,16 @@ final class AssistantCaptionController {
         }
     }
 
-    /// Shows/attaches a stop reason badge and step statistics without dropping
-    /// the final answer when it is still visible.
-    func showStopSummary(_ summary: StopSummary, duration: TimeInterval = 5) {
+    func showStopSummary(_ summary: StopSummary, duration: TimeInterval = 4) {
         let hasVisibleAnswer = model.isVisible
             && !model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if !hasVisibleAnswer {
-            model.position = positionProvider()
-            model.text = summary.message
+        if hasVisibleAnswer {
+            hold(duration: duration)
+            return
         }
-        model.badge = summary.badge
-        model.footnote = summary.statisticsLine
-        model.isVisible = true
-        hideTask?.cancel()
-        hideTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(duration))
-            guard !Task.isCancelled else { return }
-            self?.hide(animated: true)
-        }
+        let cleanMessage = summary.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanMessage.isEmpty else { return }
+        show(text: cleanMessage, duration: min(duration, 3.0))
     }
 
     func hide(animated: Bool = false) {
@@ -262,7 +236,6 @@ final class AssistantCaptionController {
         model.isVisible = false
     }
 
-    /// Restarts the auto-dismiss timer, typically after TTS finishes.
     func hold(duration: TimeInterval) {
         hideTask?.cancel()
         hideTask = Task { @MainActor [weak self] in
@@ -272,12 +245,16 @@ final class AssistantCaptionController {
         }
     }
 
+    func setDisplayID(_ displayID: CGDirectDisplayID) {
+        guard displayID != activeDisplayID else { return }
+        activeDisplayID = displayID
+        layoutAndPosition()
+    }
+
     func ensureOnScreen() {
         layoutAndPosition()
     }
 
-    /// Only called when the whole overlay is being torn down, never for normal
-    /// answer/status updates.
     func close() {
         hideTask?.cancel()
         hideTask = nil
@@ -286,7 +263,8 @@ final class AssistantCaptionController {
     }
 
     private func layoutAndPosition() {
-        let screen = NSScreen.main
+        let screen = NSScreen.screen(forDisplayID: activeDisplayID)
+            ?? NSScreen.main
             ?? NSScreen.screens.first(where: { $0.frame.origin == .zero })
             ?? NSScreen.screens.first
         guard let frame = screen?.frame else { return }

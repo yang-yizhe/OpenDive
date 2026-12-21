@@ -77,6 +77,8 @@ public actor HybridPerceptionEngine: PerceptionProtocol {
             return .blocked(.privacyBlocked)
         }
 
+        let clock = ContinuousClock()
+        let axStart = clock.now
         let extraction = await extractor.extract(activeApp: app, privacyPolicy: policy)
         guard extraction.status == .ok else {
             if extraction.status == .privacyBlocked {
@@ -109,54 +111,105 @@ public actor HybridPerceptionEngine: PerceptionProtocol {
             viewportSize: extraction.viewportSize,
             forceFull: request.bypassDiff
         )
+        let axMs = Self.elapsedMs(since: axStart, clock: clock)
 
         let visualContext = Self.isVisualContext(extraction)
         var screenshot: Data?
         var screenshotReason: String?
         var visualFingerprint: String?
+        var captureFrame = extraction.windowFrame
         var mergedNodeMap = diff.nodeMap
+        var captureMs: Double = 0
+        var ocrMs: Double = 0
+        var somMs: Double = 0
+        var fromStreamCache = false
+
+        var effectiveRequest = request
+        if !request.userAnnotationStrokes.isEmpty {
+            effectiveRequest.forceScreenshot = true
+        }
         if let reason = ScreenshotTriggerPolicy.reason(
-            for: request,
+            for: effectiveRequest,
             nodeCount: diff.nodeMap.count,
             hasSecureInput: extraction.hasFocusedSecureInput,
             isVisualContext: visualContext
-        ),
+        ) {
+            let captureStart = clock.now
             let captured = await screenMonitor.captureActiveWindowImage(
                 activeApp: app,
                 privacyPolicy: policy,
-                preferredFrame: extraction.windowFrame
+                preferredFrame: extraction.windowFrame,
+                maxDimension: effectiveRequest.forceScreenshot ? 1_280 : 960
             )
-        {
-            let ocrTargets = VisionOCRService.recognize(
-                image: captured.image,
-                windowFrame: captured.windowFrame
-            )
-            mergedNodeMap = Self.mergeOCRTargets(
-                axNodes: diff.nodeMap,
-                ocr: ocrTargets,
-                windowFrame: captured.windowFrame
-            )
-            let targets = mergedNodeMap.values
-                .filter { $0.isInteractable || $0.role == "OCR" }
-                .sorted { $0.id < $1.id }
-            if let marked = SetOfMarkRenderer.render(
-                image: captured.image,
-                windowFrame: captured.windowFrame,
-                targets: targets
-            ) {
-                screenshot = marked
-                screenshotReason = reason.rawValue
-                visualFingerprint = Self.fingerprint(marked)
+            captureMs = Self.elapsedMs(since: captureStart, clock: clock)
+
+            if let captured {
+                fromStreamCache = captured.fromStreamCache
+                if captured.windowFrame.width > 0, captured.windowFrame.height > 0 {
+                    captureFrame = captured.windowFrame
+                }
+                let ocrStart = clock.now
+                let ocrTargets = VisionOCRService.recognize(
+                    image: captured.image,
+                    windowFrame: captureFrame
+                )
+                mergedNodeMap = Self.mergeOCRTargets(
+                    axNodes: diff.nodeMap,
+                    ocr: ocrTargets,
+                    windowFrame: captureFrame
+                )
+                ocrMs = Self.elapsedMs(since: ocrStart, clock: clock)
+
+                let somStart = clock.now
+                let targets = mergedNodeMap.values
+                    .filter { $0.isInteractable || $0.role == "OCR" }
+                    .sorted { $0.id < $1.id }
+                if let marked = SetOfMarkRenderer.render(
+                    image: captured.image,
+                    windowFrame: captureFrame,
+                    targets: targets,
+                    userAnnotations: request.userAnnotationStrokes
+                ) {
+                    screenshot = marked
+                    screenshotReason = reason.rawValue
+                    visualFingerprint = Self.fingerprint(marked)
+                }
+                somMs = Self.elapsedMs(since: somStart, clock: clock)
             }
         }
+
+        let annotationSummary = Self.summarizeUserAnnotations(
+            strokes: request.userAnnotationStrokes,
+            nodeMap: mergedNodeMap
+        )
+
+        let timings = PerceptionTimings(
+            axMs: axMs,
+            captureMs: captureMs,
+            ocrMs: ocrMs,
+            somMs: somMs,
+            fromStreamCache: fromStreamCache
+        )
+        await OpenDiveDiagnosticsLog.shared.record(
+            "perception.timing",
+            [
+                "ax_ms": String(format: "%.1f", axMs),
+                "capture_ms": String(format: "%.1f", captureMs),
+                "ocr_ms": String(format: "%.1f", ocrMs),
+                "som_ms": String(format: "%.1f", somMs),
+                "stream_cache": fromStreamCache ? "1" : "0",
+                "reason": screenshotReason ?? "none",
+            ]
+        )
 
         return PerceptionPayload(
             status: .ok,
             appName: extraction.appName,
             bundleID: extraction.bundleID,
             windowTitle: extraction.windowTitle,
-            viewportSize: extraction.viewportSize,
-            windowFrame: extraction.windowFrame,
+            viewportSize: captureFrame.size.width > 0 ? captureFrame.size : extraction.viewportSize,
+            windowFrame: captureFrame,
+            captureFrame: captureFrame,
             diffText: diff.formattedText,
             nodeMap: mergedNodeMap,
             nodeCount: mergedNodeMap.count,
@@ -166,8 +219,43 @@ public actor HybridPerceptionEngine: PerceptionProtocol {
             capturedAt: Date(),
             isFullSnapshot: diff.isFirstSnapshot,
             isVisualContext: visualContext,
-            visualFingerprint: visualFingerprint
+            visualFingerprint: visualFingerprint,
+            timings: timings,
+            userAnnotationSummary: annotationSummary
         )
+    }
+
+    private static func summarizeUserAnnotations(
+        strokes: [OverlayInkStroke],
+        nodeMap: [Int: AXElementSnapshot]
+    ) -> String? {
+        guard !strokes.isEmpty else { return nil }
+        var union = CGRect.null
+        for stroke in strokes {
+            let bounds = stroke.boundingRect
+            if !bounds.isNull { union = union.union(bounds) }
+        }
+        guard !union.isNull else { return nil }
+        let expanded = union.insetBy(dx: -8, dy: -8)
+        let overlapping = nodeMap.values
+            .filter { ($0.isInteractable || $0.role == "OCR") && $0.frame.intersects(expanded) }
+            .sorted { $0.id < $1.id }
+            .prefix(8)
+            .map { "#\($0.id) [\($0.role)] \"\($0.displayText)\"" }
+        var lines = [
+            "User drew \(strokes.count) annotation stroke(s) on screen (visible in the screenshot).",
+            "Bounding box (global screen pt): (\(Int(union.minX.rounded())), \(Int(union.minY.rounded())), \(Int(union.width.rounded()))x\(Int(union.height.rounded()))), center=(\(Int(union.midX.rounded())), \(Int(union.midY.rounded()))).",
+        ]
+        if !overlapping.isEmpty {
+            lines.append("Controls overlapping the user's drawn region: " + overlapping.joined(separator: ", "))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func elapsedMs(since start: ContinuousClock.Instant, clock: ContinuousClock) -> Double {
+        let duration = start.duration(to: clock.now)
+        return Double(duration.components.seconds) * 1000
+            + Double(duration.components.attoseconds) / 1_000_000_000_000_000
     }
 
     /// Computes whether the page is mostly canvas/video/game (sparse or

@@ -4,28 +4,242 @@ struct OverlayCanvasView: View {
     @ObservedObject var model: OverlayCanvasModel
     let screenFrame: CGRect
     let primaryHeight: CGFloat
+    let displayID: UInt32
+    let isPrimaryDisplay: Bool
+    let onExitAnnotation: () -> Void
 
-    private let accent = Color(red: 0.16, green: 0.72, blue: 1.0)
-    private let rippleColor = Color(red: 0.36, green: 0.86, blue: 1.0)
+    private var shouldShowToolbarHere: Bool {
+        if model.toolbarDisplayID != 0 {
+            return model.toolbarDisplayID == displayID
+        }
+        return isPrimaryDisplay
+    }
+
+    private var hasTimedInk: Bool {
+        model.inkStrokes.contains { $0.duration != nil }
+    }
+
+    private var needsAnimation: Bool {
+        model.ripple != nil || hasTimedInk
+    }
+
+    private var hasStaticContent: Bool {
+        model.hint != nil
+            || !model.inkStrokes.isEmpty
+            || model.activeUserStroke != nil
+            || model.isAnnotating
+    }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-            ZStack(alignment: .topLeading) {
-                Canvas { context, size in
-                    draw(
-                        context: &context,
-                        size: size,
-                        now: timeline.date.timeIntervalSinceReferenceDate
-                    )
+        ZStack(alignment: .topLeading) {
+            if needsAnimation {
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+                    canvasStack(now: timeline.date.timeIntervalSinceReferenceDate)
                 }
-                if let hint = model.hint, let placement = hintPlacement(hint) {
-                    hintBubble(hint, placement: placement)
+            } else if hasStaticContent {
+                canvasStack(now: Date().timeIntervalSinceReferenceDate)
+            } else {
+                Color.clear
+            }
+
+            if model.isAnnotating {
+                // Transparent hit-capture layer for smooth freehand mouse drawing.
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                            .onChanged { value in
+                                let rawGlobal = OverlayGeometry.globalPoint(
+                                    forLocalPoint: value.location,
+                                    screenFrame: screenFrame,
+                                    primaryHeight: primaryHeight
+                                )
+                                if var current = model.activeUserStroke {
+                                    if let last = current.points.last {
+                                        if hypot(rawGlobal.x - last.x, rawGlobal.y - last.y) < 1.5 {
+                                            return
+                                        }
+                                        // Exponential moving-average smoothing eliminates mouse jitter.
+                                        let alpha: CGFloat = 0.62
+                                        let smoothed = CGPoint(
+                                            x: last.x + (rawGlobal.x - last.x) * alpha,
+                                            y: last.y + (rawGlobal.y - last.y) * alpha
+                                        )
+                                        current.points.append(smoothed)
+                                    } else {
+                                        current.points.append(rawGlobal)
+                                    }
+                                    model.activeUserStroke = current
+                                } else {
+                                    model.activeUserStroke = OverlayInkStroke(
+                                        points: [rawGlobal],
+                                        color: model.activeInkColor,
+                                        lineWidth: model.activeInkStyle.defaultWidth,
+                                        style: model.activeInkStyle,
+                                        duration: nil,
+                                        isUserAuthored: true
+                                    )
+                                }
+                            }
+                            .onEnded { _ in
+                                if let finished = model.activeUserStroke, !finished.points.isEmpty {
+                                    model.inkStrokes.append(finished)
+                                }
+                                model.activeUserStroke = nil
+                            }
+                    )
+
+                if shouldShowToolbarHere {
+                    VStack {
+                        Spacer()
+                        annotationToolbar
+                            .padding(.bottom, 34)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                    }
+                    .frame(width: screenFrame.width, height: screenFrame.height)
+                    .animation(.spring(response: 0.24, dampingFraction: 0.85), value: model.toolbarDisplayID)
                 }
             }
         }
         .frame(width: screenFrame.width, height: screenFrame.height)
-        .allowsHitTesting(false)
+        .allowsHitTesting(model.isAnnotating)
         .background(Color.clear)
+    }
+
+    private func canvasStack(now: TimeInterval) -> some View {
+        ZStack(alignment: .topLeading) {
+            Canvas { context, size in
+                draw(context: &context, size: size, now: now)
+            }
+            .allowsHitTesting(false)
+
+            // Floating labels attached to ink strokes.
+            ForEach(labeledStrokes(at: now)) { stroke in
+                if let label = stroke.label,
+                   let anchor = inkLabelPoint(for: stroke)
+                {
+                    inkLabelPill(label)
+                        .position(anchor)
+                        .allowsHitTesting(false)
+                }
+            }
+
+            if let hint = model.hint, let placement = hintPlacement(hint) {
+                hintBubble(hint, placement: placement)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var annotationToolbar: some View {
+        HStack(spacing: 10) {
+            // Pen / Highlighter switch
+            HStack(spacing: 4) {
+                toolbarIconButton(
+                    systemName: "pencil.tip",
+                    active: model.activeInkStyle == .pen,
+                    help: "画笔"
+                ) {
+                    model.activeInkStyle = .pen
+                }
+                toolbarIconButton(
+                    systemName: "highlighter",
+                    active: model.activeInkStyle == .highlighter,
+                    help: "荧光笔"
+                ) {
+                    model.activeInkStyle = .highlighter
+                }
+            }
+
+            Divider()
+                .frame(height: 16)
+                .overlay(Color.white.opacity(0.22))
+
+            // Curated Apple color swatches
+            HStack(spacing: 7) {
+                ForEach([OverlayInkColor.red, .orange, .yellow, .green, .blue, .white], id: \.self) { color in
+                    let selected = model.activeInkColor == color
+                    Button {
+                        model.activeInkColor = color
+                    } label: {
+                        Circle()
+                            .fill(color.swiftUIColor)
+                            .frame(width: 15, height: 15)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.white, lineWidth: selected ? 2.2 : 0.7)
+                                    .opacity(selected ? 1 : 0.45)
+                            )
+                            .scaleEffect(selected ? 1.15 : 1.0)
+                    }
+                    .buttonStyle(.plain)
+                    .help(color.chineseName)
+                }
+            }
+
+            Divider()
+                .frame(height: 16)
+                .overlay(Color.white.opacity(0.22))
+
+            toolbarIconButton(
+                systemName: "arrow.uturn.backward",
+                active: false,
+                help: "撤销上一笔"
+            ) {
+                model.undoLastUserStroke()
+            }
+
+            toolbarIconButton(
+                systemName: "trash",
+                active: false,
+                help: "清空笔迹"
+            ) {
+                model.clearInk(userOnly: false)
+            }
+
+            Button {
+                onExitAnnotation()
+            } label: {
+                Text("完成")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.white))
+            }
+            .buttonStyle(.plain)
+            .help("退出批注模式（Esc 退出并清屏，直接说话自动圈哪打哪）")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color(white: 0.08).opacity(0.88))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
+        )
+        .shadow(color: .black.opacity(0.40), radius: 16, y: 6)
+    }
+
+    private func toolbarIconButton(
+        systemName: String,
+        active: Bool,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(active ? Color.black : Color.white.opacity(0.88))
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle().fill(active ? Color.white : Color.white.opacity(0.10))
+                )
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     private func localRect(for globalRect: CGRect) -> CGRect {
@@ -36,69 +250,207 @@ struct OverlayCanvasView: View {
         )
     }
 
-    private func draw(context: inout GraphicsContext, size: CGSize, now: TimeInterval) {
-        if let aim = model.aim {
-            let rect = localRect(for: aim.frame)
-            if OverlayGeometry.isVisible(rect, screenSize: size) {
-                let elapsed = max(0, now - aim.createdAt.timeIntervalSinceReferenceDate)
-                let pulse = 0.78 + 0.22 * (0.5 + 0.5 * sin(elapsed * 7))
-                let path = Path(roundedRect: rect.insetBy(dx: -3, dy: -3), cornerRadius: 9)
-                context.stroke(path, with: .color(accent.opacity(0.22)), lineWidth: 12)
-                context.stroke(path, with: .color(.white.opacity(0.95)), lineWidth: 2.2)
-                context.stroke(path, with: .color(accent.opacity(pulse)), lineWidth: 3.6)
+    private func localPoint(for globalPoint: CGPoint) -> CGPoint {
+        OverlayGeometry.localPoint(
+            forGlobalPoint: globalPoint,
+            screenFrame: screenFrame,
+            primaryHeight: primaryHeight
+        )
+    }
 
-                let corner = Path { p in
-                    let inset = rect.insetBy(dx: -3, dy: -3)
-                    let length: CGFloat = 14
-                    for cornerPoint in [
-                        CGPoint(x: inset.minX, y: inset.minY),
-                        CGPoint(x: inset.maxX, y: inset.minY),
-                        CGPoint(x: inset.minX, y: inset.maxY),
-                        CGPoint(x: inset.maxX, y: inset.maxY),
-                    ] {
-                        let sx: CGFloat = cornerPoint.x == inset.minX ? 1 : -1
-                        let sy: CGFloat = cornerPoint.y == inset.minY ? 1 : -1
-                        p.move(to: cornerPoint)
-                        p.addLine(to: CGPoint(x: cornerPoint.x + sx * length, y: cornerPoint.y))
-                        p.move(to: cornerPoint)
-                        p.addLine(to: CGPoint(x: cornerPoint.x, y: cornerPoint.y + sy * length))
-                    }
-                }
-                context.stroke(corner, with: .color(.white), lineWidth: 3)
-            }
+    private func strokeAlpha(_ stroke: OverlayInkStroke, now: TimeInterval) -> Double {
+        guard let duration = stroke.duration else { return 1.0 }
+        let elapsed = max(0, now - stroke.createdAt.timeIntervalSinceReferenceDate)
+        if elapsed >= duration { return 0 }
+        let fadeWindow = min(0.8, duration * 0.25)
+        if elapsed <= duration - fadeWindow { return 1.0 }
+        let remaining = max(0, duration - elapsed)
+        return remaining / max(fadeWindow, 0.05)
+    }
+
+    private func labeledStrokes(at now: TimeInterval) -> [OverlayInkStroke] {
+        model.inkStrokes.filter { stroke in
+            guard let label = stroke.label, !label.isEmpty else { return false }
+            return strokeAlpha(stroke, now: now) > 0.05
+        }
+    }
+
+    private func inkLabelPoint(for stroke: OverlayInkStroke) -> CGPoint? {
+        let globalAnchor: CGPoint
+        if let explicit = stroke.labelAnchor {
+            globalAnchor = explicit
+        } else {
+            let bounds = stroke.boundingRect
+            guard !bounds.isNull else { return nil }
+            globalAnchor = CGPoint(x: bounds.midX, y: max(22, bounds.minY - 18))
+        }
+        let local = localPoint(for: globalAnchor)
+        let padded = CGRect(origin: .zero, size: screenFrame.size)
+        guard padded.contains(local) else { return nil }
+        return CGPoint(
+            x: min(max(local.x, 60), max(60, screenFrame.width - 60)),
+            y: min(max(local.y, 24), max(24, screenFrame.height - 24))
+        )
+    }
+
+    private func inkLabelPill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.black.opacity(0.80))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8)
+            )
+            .shadow(color: .black.opacity(0.32), radius: 6, y: 2)
+    }
+
+    private func draw(context: inout GraphicsContext, size: CGSize, now: TimeInterval) {
+        // 1. Ink strokes (AI temporary annotations + user freehand ink).
+        for stroke in model.inkStrokes {
+            let alpha = strokeAlpha(stroke, now: now)
+            guard alpha > 0.01 else { continue }
+            drawInkStroke(stroke, alpha: alpha, now: now, in: &context, size: size)
+        }
+        if let active = model.activeUserStroke {
+            drawInkStroke(active, alpha: 1.0, now: now, in: &context, size: size)
         }
 
+        // 3. Apple-style brief expanding click ripple (0.38s, crisp & unobtrusive).
         if let ripple = model.ripple {
             let rect = localRect(for: ripple.frame)
             if OverlayGeometry.isVisible(rect, screenSize: size) {
                 let elapsed = max(0, now - ripple.createdAt.timeIntervalSinceReferenceDate)
-                let progress = min(max(elapsed / max(ripple.duration, 0.1), 0), 1)
-                let baseRadius = max(rect.width, rect.height) * 0.5 + 4
-                let center = CGPoint(x: rect.midX, y: rect.midY)
-                for ring in 0..<3 {
-                    let offset = Double(ring) * 0.22
-                    let phase = (progress + offset).truncatingRemainder(dividingBy: 1)
-                    let radius = baseRadius + CGFloat(phase) * 52
-                    let alpha = (1 - phase) * 0.9
+                let progress = min(max(elapsed / max(ripple.duration, 0.08), 0), 1)
+                if progress < 1 {
+                    let eased = 1.0 - pow(1.0 - progress, 3.0)
+                    let center = CGPoint(x: rect.midX, y: rect.midY)
+                    // Keep the ripple compact and refined even on wide buttons.
+                    let startRadius: CGFloat = 7
+                    let expandDistance: CGFloat = 28
+                    let radius = startRadius + CGFloat(eased) * expandDistance
                     let ringRect = CGRect(
                         x: center.x - radius,
                         y: center.y - radius,
                         width: radius * 2,
                         height: radius * 2
                     )
+                    let outerAlpha = (1.0 - eased) * 0.88
+                    let strokeWidth = max(0.8, 2.4 * (1.0 - eased * 0.65))
+
+                    // Soft translucent glass halo fill inside the ring.
+                    context.fill(
+                        Path(ellipseIn: ringRect),
+                        with: .color(Color(red: 0.42, green: 0.82, blue: 1.0).opacity((1.0 - eased) * 0.14))
+                    )
+                    // Subtle outer glow.
                     context.stroke(
                         Path(ellipseIn: ringRect),
-                        with: .color(rippleColor.opacity(alpha)),
-                        lineWidth: 3
+                        with: .color(Color(red: 0.36, green: 0.80, blue: 1.0).opacity(outerAlpha * 0.35)),
+                        lineWidth: strokeWidth + 3.2
                     )
+                    // Crisp Apple-white main ring.
+                    context.stroke(
+                        Path(ellipseIn: ringRect),
+                        with: .color(Color.white.opacity(outerAlpha)),
+                        lineWidth: strokeWidth
+                    )
+                    // Brief center tap dot that fades out in the first half.
+                    if progress < 0.5 {
+                        let dotProgress = progress / 0.5
+                        let dotRadius = max(1.0, 3.6 * (1.0 - dotProgress * 0.55))
+                        let dotRect = CGRect(
+                            x: center.x - dotRadius,
+                            y: center.y - dotRadius,
+                            width: dotRadius * 2,
+                            height: dotRadius * 2
+                        )
+                        context.fill(
+                            Path(ellipseIn: dotRect),
+                            with: .color(.white.opacity((1.0 - dotProgress) * 0.92))
+                        )
+                    }
                 }
-                let dotRect = CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10)
-                context.fill(Path(ellipseIn: dotRect), with: .color(.white.opacity(0.95)))
             }
         }
 
+        // 4. Teaching hint arrow.
         if let hint = model.hint, let placement = hintPlacement(hint) {
             drawArrow(context: &context, hint: hint, placement: placement)
+        }
+    }
+
+    private func drawInkStroke(
+        _ stroke: OverlayInkStroke,
+        alpha: Double,
+        now: TimeInterval,
+        in context: inout GraphicsContext,
+        size: CGSize
+    ) {
+        guard !stroke.points.isEmpty else { return }
+        let localBounds = localRect(for: stroke.boundingRect.insetBy(dx: -24, dy: -24))
+        guard OverlayGeometry.isVisible(localBounds, screenSize: size) else { return }
+
+        let localPoints = stroke.points.map { localPoint(for: $0) }
+        let fullPath = OverlayInkEngine.smoothPath(from: localPoints)
+
+        // Progressive cubic ease-out write-on animation (0.26s) for AI strokes
+        // so circles, arrows, and shapes glide onto screen like Apple Pencil.
+        let path: Path
+        if !stroke.isUserAuthored, stroke.points.count >= 2 {
+            let elapsed = max(0, now - stroke.createdAt.timeIntervalSinceReferenceDate)
+            let t = min(max(elapsed / 0.26, 0.02), 1.0)
+            let eased = 1.0 - pow(1.0 - t, 3.0)
+            path = eased < 0.999 ? fullPath.trimmedPath(from: 0, to: CGFloat(eased)) : fullPath
+        } else {
+            path = fullPath
+        }
+
+        let baseOpacity = alpha * stroke.style.opacityMultiplier
+        let strokeStyle = StrokeStyle(
+            lineWidth: stroke.lineWidth,
+            lineCap: .round,
+            lineJoin: .round
+        )
+
+        if stroke.style == .pen {
+            // Soft colored ambient glow + subtle dark contrast halo for crisp legibility.
+            let glowStyle = StrokeStyle(
+                lineWidth: stroke.lineWidth + 5.2,
+                lineCap: .round,
+                lineJoin: .round
+            )
+            context.stroke(
+                path,
+                with: .color(stroke.color.swiftUIColor.opacity(0.18 * alpha)),
+                style: glowStyle
+            )
+            let shadowStyle = StrokeStyle(
+                lineWidth: stroke.lineWidth + 2.0,
+                lineCap: .round,
+                lineJoin: .round
+            )
+            context.stroke(path, with: .color(.black.opacity(0.22 * alpha)), style: shadowStyle)
+        }
+        context.stroke(
+            path,
+            with: .color(stroke.color.swiftUIColor.opacity(baseOpacity)),
+            style: strokeStyle
+        )
+        if stroke.style == .pen {
+            // Subtle inner specular core gives strokes a refined Apple Markup sheen.
+            let coreStyle = StrokeStyle(
+                lineWidth: max(1.0, stroke.lineWidth * 0.30),
+                lineCap: .round,
+                lineJoin: .round
+            )
+            context.stroke(path, with: .color(.white.opacity(0.24 * alpha)), style: coreStyle)
         }
     }
 

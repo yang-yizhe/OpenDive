@@ -50,22 +50,25 @@ func runPhase6Tests(reporter: TestReporter) async {
         ))
     }
 
-    await reporter.test("叠加层状态模型：瞄准框/涟漪/教学气泡可设置并统一清理") {
+    await reporter.test("叠加层状态模型：水波纹/手绘墨水/教学气泡可设置并统一清理") {
         let model = OverlayCanvasModel()
-        model.aim = OverlayAim(
-            frame: CGRect(x: 10, y: 20, width: 80, height: 30),
-            label: "按钮",
-            duration: 1.0
-        )
         model.ripple = OverlayRipple(frame: CGRect(x: 10, y: 20, width: 80, height: 30))
         model.hint = OverlayHint(
             frame: CGRect(x: 10, y: 20, width: 80, height: 30),
             label: "点这里新建",
             persistent: true
         )
-        try TestReporter.expect(model.aim != nil && model.ripple != nil && model.hint != nil)
+        model.inkStrokes = [
+            OverlayInkStroke(
+                points: [CGPoint(x: 10, y: 20), CGPoint(x: 90, y: 50)],
+                color: .red,
+                duration: nil,
+                isUserAuthored: true
+            ),
+        ]
+        try TestReporter.expect(model.ripple != nil && model.hint != nil && model.inkStrokes.count == 1)
         model.clearAll()
-        try TestReporter.expect(model.aim == nil && model.ripple == nil && model.hint == nil)
+        try TestReporter.expect(model.ripple == nil && model.hint == nil && model.inkStrokes.isEmpty)
 
         let store = OverlayHUDStore()
         let request = ConfirmationRequest(message: "确认删除？", source: .safetyGuard)
@@ -78,5 +81,27 @@ func runPhase6Tests(reporter: TestReporter) async {
     await reporter.test("运行模式的胶囊短标题与顺序") {
         try TestReporter.expectEqual(ExecutionMode.allCases.map(\.compactTitle), ["Dry", "BG", "Drive"])
         try TestReporter.expectEqual(ExecutionMode.allCases.map(\.title), ["Dry-run", "Background", "Drive"])
+    }
+
+    await reporter.test("参数化绘图引擎：手绘圆圈、箭头与数字 8 生成平滑轨迹") {
+        let circlePoints = OverlayInkEngine.handDrawnCirclePoints(
+            around: CGRect(x: 200, y: 200, width: 120, height: 40)
+        )
+        try TestReporter.expect(circlePoints.count >= 24)
+
+        let arrowSets = OverlayInkEngine.arrowStrokePointSets(
+            from: CGPoint(x: 100, y: 100),
+            to: CGPoint(x: 300, y: 220)
+        )
+        try TestReporter.expectEqual(arrowSets.count, 2, "箭头应包含弧线箭身与箭头两笔")
+
+        let eightSets = OverlayInkEngine.shapeStrokePointSets(
+            shape: "8",
+            center: CGPoint(x: 500, y: 400),
+            size: CGSize(width: 120, height: 120)
+        )
+        try TestReporter.expectEqual(eightSets.count, 1)
+        try TestReporter.expect(eightSets[0].count >= 30)
+        try TestReporter.expect(!OverlayInkEngine.smoothPath(from: eightSets[0]).isEmpty)
     }
 }

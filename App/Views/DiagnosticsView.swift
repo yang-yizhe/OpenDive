@@ -228,6 +228,17 @@ struct DiagnosticsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if record.axMs != nil || record.captureMs != nil || record.ocrMs != nil || record.sleepMs != nil {
+                HStack(spacing: 10) {
+                    stageChip("AX", record.axMs)
+                    stageChip(record.streamCacheHit == true ? "流缓存帧" : "单次抓帧", record.captureMs)
+                    stageChip("OCR", record.ocrMs)
+                    stageChip("SoM", record.somMs)
+                    stageChip("等待", record.sleepMs)
+                    Spacer()
+                }
+                .padding(.top, 1)
+            }
             HStack(spacing: 6) {
                 Text("\(record.provider) · \(record.model)")
                     .font(.system(size: 10, design: .monospaced))

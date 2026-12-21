@@ -48,6 +48,22 @@ public actor TelemetryTracker {
         records[id]?.t4ms = milliseconds
     }
 
+    public func markPerceptionBreakdown(_ timings: PerceptionTimings, for id: UUID) {
+        guard var record = records[id] else { return }
+        record.axMs = timings.axMs
+        record.captureMs = timings.captureMs
+        record.ocrMs = timings.ocrMs
+        record.somMs = timings.somMs
+        record.streamCacheHit = timings.fromStreamCache
+        records[id] = record
+    }
+
+    public func addSleepTime(_ milliseconds: Double, for id: UUID) {
+        guard var record = records[id] else { return }
+        record.sleepMs = (record.sleepMs ?? 0) + milliseconds
+        records[id] = record
+    }
+
     public func recordUsage(_ usage: TokenUsage, for id: UUID) {
         records[id]?.usage = usage
         records[id]?.costUSD = pricing.cost(for: usage)

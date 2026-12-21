@@ -2,6 +2,32 @@
 
 All notable changes to OpenDive are documented here. Dates use the project's local release date.
 
+## [0.2.0] — 2026-12-21
+
+Full-duplex voice pipeline, coordinate unification, interactive desktop annotation, and refreshed app icon.
+
+### Added
+
+- **4-layer full-duplex voice pipeline**:
+  - Local streaming **Paraformer-large-zh (CoreML INT8 ANE)** ASR (`FluidInference/paraformer-large-zh-coreml`) via FluidAudio for live partial transcripts and fast on-device final transcription.
+  - **Voice-Light private speculative commit gate**: speculative pre-perception and pre-inference hold all side effects and TTS until Smart Turn confirms `finalTranscript`, promoting matching finals with 0 ms delay and reusing fresh `< 1.2 s` pre-captured perception on revisions.
+  - macOS hardware **VoiceProcessingIO AEC** (`setVoiceProcessingEnabled(true)`) + **reversible Ducking Barge-in** (`VoiceBackchannelMatcher` restores volume on backchannels like “嗯/好/ok”, while stop words and real commands interrupt immediately).
+- **Fullscreen interactive desktop annotation (`⌥D`)**: freehand screen annotation with a cursor-following multi-display floating toolbar and parametric hand-drawn circles, arrows, and shapes (`OverlayInkEngine`).
+- **Unified `captureFrame` coordinate model**: consistent coordinate mapping across single-window screenshots, Vision OCR, normalized `0...1` clicks, and multi-display overlays (including negative-origin secondary monitors).
+- Updated app icon (`Resources/AppIcon.icns`, `docs/assets/icon.png`).
+
+### Changed
+
+- Voice reply (TTS) now defaults to **off** (`voiceReplyEnabled = false`), skipping Kokoro model prewarm unless enabled in Settings.
+- Removed the blocking pre-click aim box in Drive mode in favor of immediate execution with a brief Apple-style click ripple.
+- Startup now prewarms the local voice pipeline in the background so the first spoken command responds without cold-start stalls.
+
+### Fixed
+
+- Completely removed `AppleSpeechASRService` fallback and `NSSpeechRecognitionUsageDescription` so macOS never triggers the system Speech Recognition TCC popup.
+- Reverted dropdown/popup unioning in `ScreenCaptureDiffMonitor` so screenshots always match the exact single-window `captureFrame`.
+- Fixed normalized `0...1` `click` and `draw_hint` coordinate mapping mismatches across displays.
+
 ## [0.1.0] — 2026-12-16
 
 Initial public open-source release.
